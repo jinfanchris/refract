@@ -532,9 +532,9 @@
             this.#closeMenu();
             this.#render();
           }],
-          [f.parent ? T`删除，里面的移到上一级` : T`删除文件夹，论文留下`, () => this.#change('removeFolder', { id: f.id }), 'danger'],
+          [T`删除文件夹`, () => this.#removeFolder(f), 'danger'],
         ]));
-      }
+      } else row.append(this.#dots(T`未分类`, () => [[T`清空所有内容`, () => this.#clearLoose(), 'danger']]));
       row.ondragenter = (e) => this.dragging && e.preventDefault();
       if (f.id) this.#draggable(row, { folder: f.id }, f.name);
       this.#droppable(row, (at) => {
@@ -660,6 +660,33 @@
       if (!to || to.id === from) return;
       await this.#change('setFolder', { ids: [p.id], folder: to.id });
       this.#say(T`已移到“${to.path}”`);
+    }
+
+    /** 删文件夹：默认里面的移到上一级；勾上以后连里面的子文件夹和论文一起删 */
+    async #removeFolder(f) {
+      this.#closeMenu();
+      const subs = this.folders.filter((x) => x.id !== f.id && this.#under(x.id, f.id)).length;
+      const papers = this.papers.filter((p) => this.#under(p.folder, f.id)).length;
+      const n = [papers && T`${papers} 篇论文`, subs && T`${subs} 个子文件夹`].filter(Boolean).join(T('、'));
+      const up = this.folders.find((x) => x.id === f.parent);
+      const yes = await PT.confirm({
+        title: T`删除文件夹“${f.name}”？`, ok: T`删除`,
+        text: !n ? T`这个文件夹是空的。` : up ? T`里面的 ${n}会移到“${up.name}”。` : subs ? T`里面的论文会移到“未分类”，子文件夹移到最外层。` : T`里面的 ${n}会移到“未分类”。`,
+        check: n ? { label: T`同时删除文件夹里面的所有内容`, text: T`里面的 ${n}会一起删除，论文放进回收站。` } : null,
+      });
+      if (!yes) return;
+      await this.#change('removeFolder', { id: f.id, all: yes === 'checked' });
+      if (yes === 'checked' && papers) this.#say(T`${papers} 篇已移到回收站，在设置里能找到`, null, 8000);
+    }
+
+    /** 清空“未分类”：里面的论文都放进回收站 */
+    async #clearLoose() {
+      this.#closeMenu();
+      const ids = this.papers.filter((p) => !this.#placeOf(p)).map((p) => p.id);
+      if (!ids.length) return this.#say(T`“未分类”里没有论文`);
+      if (!await PT.confirm({ title: T`清空“未分类”？`, text: T`里面的 ${ids.length} 篇论文会移到回收站，译文、笔记和标签都留着。其他文件夹不受影响。`, ok: T`清空` })) return;
+      await this.#change('removePapers', { ids });
+      this.#say(T`${ids.length} 篇已移到回收站，在设置里能找到`, [T`撤销`, () => this.#change('restorePapers', { ids })], 12000);
     }
 
     /** 从浏览记录里去掉。lost 是其中没进文献库的，译文会跟着删，先问一声 */

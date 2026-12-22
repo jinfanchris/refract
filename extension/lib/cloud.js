@@ -6,10 +6,10 @@
 //   论文知识库/deleted/              在插件里删掉的论文，挪到这里，不真删
 //
 // 设置和 API key 不会写进备份。storage.local 里的 cloud 记着同步状态：
-//   { root, name, last, error, pushed: { id: mod }, seen: { 文件名: 修改时间 }, layout: 文件夹结构的改动时间, gone: [id], cleared: 本机清空过 }
+//   { root, name, last, error, pushed: { id: mod }, seen: { 文件名: 修改时间 }, layout: 文件夹结构的改动时间, gone: [id], cleared: 本机清空过, replace: 刚导入过，备份要整个换成本机的 }
 import { keyFor } from './cache.js';
 import { cloudCall } from './local.js';
-import { readLibrary, readTrash, takeBack, purgePapers, readKeys, readSources, listFolders, listLabels, allKeys, placesOf, setPlaces, serial } from './library.js';
+import { readLibrary, readTrash, takeBack, purgePapers, replaceLibrary, readKeys, readSources, listFolders, listLabels, allKeys, placesOf, setPlaces, serial } from './library.js';
 
 const store = chrome.storage.local;
 const INDEX = 'library.json';
@@ -33,7 +33,7 @@ export async function packPaper(id) {
   const p = library[id];
   if (!p) return null;
   const { title, name, added, at, tags, gist, labels, labelOff, scan, formats } = p;
-  return { v: 1, id, mod: modOf(p), meta: { title, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
+  return { v: 1, id, mod: modOf(p), ...(p.era ? { era: p.era } : {}), meta: { title, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
 }
 
 const joinNotes = (mine = '', theirs = '', theirsNewer) => {
@@ -47,7 +47,18 @@ export const mergePaper = (b) => serial(async () => {
   if (b?.v !== 1 || typeof b.id !== 'string' || !b.meta?.formats || !b.keys?.t) throw new Error(T`不是论文备份文件`);
   const [library, keys, sources] = [await readLibrary(), await readKeys(b.id), await readSources([b.id])];
   if (!library[b.id]) await takeBack(library, b.id); // 在别的电脑上恢复了
-  const mine = library[b.id];
+  // era 是导入的时间：导入是整篇覆盖，不和更早的内容合并。对方更新就全用它的，本机更新就不理它
+  const [era, own] = [b.era || 0, library[b.id]?.era || 0];
+  if (library[b.id] && era < own) return { extra: true, mod: modOf(library[b.id]) };
+  if (library[b.id] && era > own) {
+    const { folder, rank } = library[b.id];
+    library[b.id] = { folder, rank };
+    Object.assign(keys, { t: {}, o: {}, x: [] });
+    sources[b.id] = {};
+  }
+  const over = era > own;
+  const mine = over ? null : library[b.id];
+  const spot = over ? library[b.id] || {} : {};
   const newer = !mine || (b.mod || 0) > modOf(mine);
   const theirs = new Set(allKeys(b.keys));
   let extra = Boolean(mine) && allKeys(keys).some((k) => !theirs.has(k));
@@ -59,7 +70,7 @@ export const mergePaper = (b) => serial(async () => {
   keys.x = [...new Set([...keys.x, ...(b.keys.x || [])])];
   const wanted = Object.keys(b.data || {}).filter((k) => theirs.has(k) && /^[cr]:[0-9a-f]+$/.test(k));
   const have = await store.get(wanted);
-  const add = Object.fromEntries(wanted.filter((k) => have[k] === undefined || (k[0] === 'r' && (b.data[k].at || 0) > (have[k].at || 0))).map((k) => [k, b.data[k]]));
+  const add = Object.fromEntries(wanted.filter((k) => over || have[k] === undefined || (k[0] === 'r' && (b.data[k].at || 0) > (have[k].at || 0))).map((k) => [k, b.data[k]]));
   const [ms, ts] = [sources[b.id], b.source || {}];
   const notes = joinNotes(ms.notes, ts.notes, newer);
   if (mine && notes !== (ts.notes || '')) extra = true;
@@ -67,7 +78,7 @@ export const mergePaper = (b) => serial(async () => {
   const meta = newer ? { ...mine, ...b.meta } : { ...b.meta, ...mine };
   const formats = { ...b.meta.formats };
   for (const [k, f] of Object.entries(mine?.formats || {})) if (!formats[k] || f.at > formats[k].at) formats[k] = f;
-  const p = library[b.id] = { ...meta, id: b.id, formats, mod: extra ? Date.now() : Math.max(b.mod || 0, mine?.mod || 0), size: 0 };
+  const p = library[b.id] = { ...spot, ...meta, ...(era ? { era } : {}), id: b.id, formats, mod: extra ? Date.now() : Math.max(b.mod || 0, mine?.mod || 0), size: 0 };
   await store.set({ ...add, [`k:${b.id}`]: keys, [`g:${b.id}`]: source });
   p.size = await store.getBytesInUse([...allKeys(keys), `g:${b.id}`]);
   await store.set({ library });
@@ -126,6 +137,16 @@ async function run(removeLocal) {
   let library = await readLibrary();
   const files = Object.fromEntries(await Promise.all(Object.keys(library).map(async (id) => [await fileOf(id), id])));
   const gone = s.gone || [];
+  // 刚导入过：备份里其他的论文挪到 deleted，剩下的不读，后面会用本机的写过去
+  if (s.replace) {
+    for (const [f, [mtime]] of Object.entries(remote.papers)) {
+      if (files[f]) seen[f] = mtime;
+      else {
+        await cloudCall('trash', { root, name: f });
+        delete remote.papers[f];
+      }
+    }
+  }
   // 在这台电脑上删掉的，备份挪到 deleted
   for (const id of gone) {
     const f = await fileOf(id);
@@ -158,13 +179,14 @@ async function run(removeLocal) {
   // 文件夹和位置
   const layout = parse((await cloudCall('read', { root, name: INDEX })).text);
   const { layoutMod = 0 } = await store.get('layoutMod');
-  if (layout && layout.mod !== s.layout) await mergeLayout(layout, !s.layout || layoutMod > s.layout);
+  if (layout && layout.mod !== s.layout && !s.replace) await mergeLayout(layout, !s.layout || layoutMod > s.layout);
   const mine = await packLayout();
   // 本机清空过、还没恢复：备份里其他论文的文件夹和位置要留着
   if (s.cleared && layout) {
     mine.folders.push(...layout.folders.filter((f) => !mine.folders.some((x) => x.id === f.id)));
     mine.place = { ...layout.place, ...mine.place };
   }
+  if (s.replace) mine.mod = Math.max(mine.mod, (layout?.mod || 0) + 1);
   const saved = mine.mod > (layout?.mod || 0);
   if (saved) await cloudCall('write', { root, name: INDEX, data: JSON.stringify(mine) });
   // 写出本机改过的
@@ -180,7 +202,7 @@ async function run(removeLocal) {
     }
   }
   const count = Object.keys(library).length;
-  await update((now) => ({ dir: remote.dir, pushed, seen, layout: saved ? mine.mod : layout?.mod || 0, gone: (now.gone || []).filter((id) => !gone.includes(id)), last: Date.now(), error: '', count }));
+  await update((now) => ({ dir: remote.dir, pushed, seen, layout: saved ? mine.mod : layout?.mod || 0, gone: (now.gone || []).filter((id) => !gone.includes(id)), last: Date.now(), error: '', count, replace: false }));
   return { pulled, written };
 }
 
@@ -231,6 +253,17 @@ export function sync(removeLocal) {
   return current;
 }
 
+/** 导入：等正在进行的同步做完，再整个换掉文献库；备份也记着要换成本机的 */
+export async function replaceAll(bundles, layout) {
+  while (current) await current.catch(() => {});
+  current = (async () => {
+    await queue;
+    const s = await readState();
+    return replaceLibrary(bundles, layout, s?.root ? { cloud: { ...s, pushed: {}, seen: {}, gone: [], layout: 0, cleared: false, replace: true } } : {});
+  })().finally(() => (current = null));
+  return current;
+}
+
 export const cloudState = async () => {
   const s = await readState();
   return s?.root ? { root: s.root, name: s.name, dir: s.dir, last: s.last, error: s.error, count: s.count, cleared: Boolean(s.cleared), busy: Boolean(current) } : null;
@@ -239,7 +272,7 @@ export const cloudState = async () => {
 /** 有没有还没备份的改动 */
 export async function dirty() {
   const [s, library, { layoutMod = 0 }] = [await readState(), await readLibrary(), await store.get('layoutMod')];
-  return Boolean(s?.root) && (s.gone?.length > 0 || layoutMod > (s.layout || 0) || Object.values(library).some((p) => s.pushed?.[p.id] !== modOf(p)));
+  return Boolean(s?.root) && (s.replace || s.gone?.length > 0 || layoutMod > (s.layout || 0) || Object.values(library).some((p) => s.pushed?.[p.id] !== modOf(p)));
 }
 
 export const connect = (root, name) => store.set({ cloud: { root, name, pushed: {}, seen: {}, gone: [] } });

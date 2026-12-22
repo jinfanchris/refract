@@ -52,18 +52,26 @@
     h2 { margin: 0 0 8px; font-size: 16px; line-height: 1.4; font-weight: 650; }
     p { margin: 0; color: var(--dim); font-size: 13.5px; line-height: 1.6; }
     .what { display: -webkit-box; margin-bottom: 8px; overflow: hidden; color: var(--fg); overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .tick { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; line-height: 1.5; cursor: pointer; }
+    .tick:hover { background: var(--hover); }
+    .tick input { flex: none; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #d3303f; cursor: pointer; }
     .row { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
     .row button { min-width: 76px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 9px; }
     .row .ok { border-color: transparent; background: #d3303f; color: #fff; font-weight: 600; }
     .row .ok:hover { background: #b92533; }
     .row :focus-visible { outline-offset: 2px; }`;
 
-  /** 居中的确认框，等用户选。what 是要处理的东西（可以不写）。返回 true 表示确定；取消、Esc、点空白处都是 false */
-  PT.confirm = ({ title, what = '', text, ok }) => new Promise((resolve) => {
+  /**
+   * 居中的确认框，等用户选。what 是要处理的东西（可以不写）。返回 true 表示确定；取消、Esc、点空白处都是 false。
+   * check 是一个可以勾的选项 { label, text }，勾上后说明换成它的 text；这时确定返回 'plain' 或 'checked'
+   */
+  PT.confirm = ({ title, what = '', text, ok, check = null }) => new Promise((resolve) => {
     const host = document.createElement('paper-translator-ask');
     const cancel = Object.assign(el('button', '', T`取消`), { type: 'button', autofocus: true });
     const yes = Object.assign(el('button', 'ok', ok), { type: 'button' });
-    const box = el('dialog', '', el('h2', '', title), what && el('p', 'what', what), el('p', '', text), el('div', 'row', cancel, yes));
+    const note = el('p', '', text);
+    const tick = check && Object.assign(el('input'), { type: 'checkbox', onchange: () => (note.textContent = tick.checked ? check.text : text) });
+    const box = el('dialog', '', el('h2', '', title), what && el('p', 'what', what), note, check ? el('label', 'tick', tick, el('span', '', check.label)) : '', el('div', 'row', cancel, yes));
     box.setAttribute('aria-label', title);
     host.attachShadow({ mode: 'closed' }).append(el('style', '', ASK_CSS), el('div', 'root', box));
     for (const type of ['keydown', 'keyup', 'keypress', 'mousedown']) host.addEventListener(type, (e) => e.stopPropagation()); // 不惊动页面和别的面板
@@ -74,11 +82,14 @@
       sure = true;
       box.close();
     };
-    box.onclick = (e) => e.target === box && (e.offsetX < 0 || e.offsetY < 0 || e.offsetX > box.offsetWidth || e.offsetY > box.offsetHeight) && box.close();
+    // 不能直接返回判断结果：onclick 返回 false 会取消点击，勾选框就勾不上了
+    box.onclick = (e) => {
+      if (e.target === box && (e.offsetX < 0 || e.offsetY < 0 || e.offsetX > box.offsetWidth || e.offsetY > box.offsetHeight)) box.close();
+    };
     box.onclose = () => {
       host.remove();
       from?.focus?.();
-      resolve(sure);
+      resolve(sure && check ? (tick.checked ? 'checked' : 'plain') : sure);
     };
     document.documentElement.append(host);
     box.showModal();

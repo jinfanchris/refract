@@ -408,23 +408,34 @@ $('export').onclick = working($('export'), T`正在导出`, async () => {
   const url = URL.createObjectURL(blob);
   Object.assign(document.createElement('a'), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  say($('file-msg'), T`导出了 ${count} 篇，每篇一个文件，层级见里面的“索引.md”。要导回来就选整个压缩包。`, 'good');
+  say($('file-msg'), T`导出了 ${count} 篇，每篇一个文件，层级见里面的 Index.md。要导回来就选整个压缩包。`, 'good');
 });
 $('import').onclick = () => $('import-file').click();
 $('import-file').onchange = async () => {
   const [file] = $('import-file').files;
   $('import-file').value = '';
   if (!file) return;
+  const msg = $('file-msg');
   try {
-    const all = await readExport(file);
-    for (const [i, bundle] of all.papers.entries()) {
-      say($('file-msg'), T`正在导入 ${i + 1}/${all.papers.length}`);
-      await api('importPaper', { bundle });
+    say(msg, T`正在读取文件`);
+    const { papers, layout } = await readExport(file);
+    say(msg, '');
+    const sure = await PT.confirm({
+      title: T`导入后会覆盖现在的所有内容`, what: file.name, ok: T`覆盖并导入`,
+      text: T`文件里有 ${papers.length} 篇论文、${layout.folders.length} 个文件夹。文献库会整个换成文件里的，文件里没有的论文移到回收站。确定要导入吗？`,
+    });
+    if (!sure) return say(msg, T`没有导入，什么都没变`);
+    // 先把译文、解释这些内容写进去，全部写好了再一次换掉文献库；中途出错时原来的都还在
+    for (const [i, b] of papers.entries()) {
+      say(msg, T`正在导入 ${i + 1}/${papers.length}`);
+      const mine = new Set([...Object.values(b.keys.t).flat(), ...(b.keys.x || [])]);
+      const data = Object.fromEntries(Object.entries(b.data || {}).filter(([k, v]) => mine.has(k) && /^[cr]:[0-9a-f]+$/.test(k) && v !== null));
+      await chrome.storage.local.set(data);
     }
-    if (all.layout) await api('importLayout', { layout: all.layout });
-    say($('file-msg'), T`导入了 ${all.papers.length} 篇，和已有的合并了`, 'good');
+    const done = await api('importAll', { papers: papers.map(({ id, meta, keys, source }) => ({ id, meta, keys, source })), layout });
+    say(msg, `${T`导入好了：${done.papers} 篇论文，${done.folders} 个文件夹。`}${done.binned ? T`原来的 ${done.binned} 篇在回收站里。` : ''}`, 'good');
   } catch (e) {
-    say($('file-msg'), e instanceof SyntaxError ? T`文件读不懂，可能不完整` : e.message, 'bad');
+    say(msg, e instanceof SyntaxError ? T`文件读不懂，可能不完整` : e.message, 'bad');
   }
   showUsage();
 };

@@ -3,6 +3,7 @@
 // chrome.storage.local 里的记录：
 //   library   { [id]: { id, title, name, added, at, size, rank, folder, tags, gist, labels, labelOff, scan, formats: { pdf|html|page: { url, total, done } } } }
 //             page 是论文主页：从引用里加进来、又没有公开 PDF 的论文先记着它
+//             era 是最近一次整体导入的时间，和别的电脑同步时据此决定谁覆盖谁
 //             rank 是排列顺序，小的在前；打开论文不会改变它。mod 是内容上次改动的时间，备份据此判断要不要更新
 //   layoutMod 文件夹和摆放位置上次改动的时间
 //             labels [{ id, text, url, own }]，text 接在标签名后面（会议标签的年份），own 表示这个自动标签是用户手动加的；
@@ -219,6 +220,17 @@ export const setNotes = (id, notes) => serial(async () => {
   library[id].mod = Date.now();
   await store.set({ library, [`g:${id}`]: { ...old, notes: notes.slice(0, 20000) } });
 });
+
+/** 删文件夹，里面的子文件夹也删，论文放进回收站。返回放进回收站的 id */
+export async function removeFolderAll(id) {
+  const ids = await change((library, folders) => {
+    const inside = new Set(folders.filter((f) => under(folders, f.id, id)).map((f) => f.id));
+    folders.splice(0, folders.length, ...folders.filter((f) => !inside.has(f.id)));
+    return Object.values(library).filter((p) => inside.has(p.folder)).map((p) => p.id);
+  });
+  await removePapers(ids);
+  return ids;
+}
 
 const change = (fn) => serial(async () => {
   const [library, folders] = [await readLibrary(), await listFolders()];
@@ -482,6 +494,55 @@ export const keepPaper = (id, folder) => serial(async () => {
   Object.assign(library[id], { folder: exists(folders, folder) ? folder : '', mod: Date.now() });
   await store.set({ library, layoutMod: Date.now() });
   return true;
+});
+
+// ---------- 导入 ----------
+
+/**
+ * 用导入的内容整个换掉文献库：论文、文件夹、标签、笔记都以文件里的为准，层级和顺序照原样。
+ * 现在有、文件里没有的论文放进回收站。译文等内容（c:、r:）已经提前写好，这里只换索引，一次写完，不会停在半路。
+ * extra 是要一起写进去的其他记录。返回 { papers, folders, binned }
+ */
+export const replaceLibrary = (bundles, layout, extra = {}) => serial(async () => {
+  const [old, trash, recent] = [await readLibrary(), await readTrash(), await readRecent()];
+  const now = Date.now();
+  const text = (v, max) => String(v ?? '').slice(0, max);
+  const folders = [];
+  for (const { id, name, parent } of layout.folders) if (typeof id === 'string' && id && !exists(folders, id)) folders.push({ id, name: text(name, 40) || 'Folder', parent: typeof parent === 'string' ? parent : '' });
+  // 上级不在了的、绕成一圈的，放到最外层
+  for (const f of folders) {
+    const seen = new Set([f.id]);
+    for (let up = f; up.parent; up = folders.find((x) => x.id === up.parent)) {
+      if (!exists(folders, up.parent)) up.parent = '';
+      else if (seen.has(up.parent)) f.parent = '';
+      else seen.add(up.parent);
+      if (!up.parent || !f.parent) break;
+    }
+  }
+  const labels = (layout.labels || []).filter((l) => typeof l?.id === 'string' && l.id && l.name).map(({ id, name, color, side, gone }) => ({ id, name: text(name, 30), color: COLOR.test(color || '') ? color : '#ff7ac6', side: side === 'right' ? 'right' : 'left', ...(gone ? { gone: true } : {}) }));
+  const library = {};
+  const writes = {};
+  for (const b of bundles) {
+    const { title, name, added, at, tags, gist, labels: own, labelOff, scan, formats } = b.meta;
+    const urls = Object.fromEntries(Object.entries(formats).filter(([k, f]) => ['pdf', 'html', 'page'].includes(k) && /^(https?|file):/i.test(f?.url || '')));
+    if (!Object.keys(urls).length) continue;
+    const place = layout.place?.[b.id] || {};
+    const keys = { t: b.keys.t, ...(b.keys.o ? { o: b.keys.o } : {}), x: b.keys.x || [] };
+    library[b.id] = { ...JSON.parse(JSON.stringify({ title, name, added, at, tags, gist, labels: own, labelOff, scan })), id: b.id, formats: urls, folder: exists(folders, place.folder) ? place.folder : '', ...(Number.isFinite(place.rank) ? { rank: place.rank } : {}), mod: now, era: now, size: 0 };
+    writes[`k:${b.id}`] = keys;
+    writes[`g:${b.id}`] = b.source || {};
+  }
+  const before = await store.get([...Object.keys(old), ...Object.keys(trash)].map((id) => `k:${id}`));
+  const binned = Object.keys(old).filter((id) => !library[id]);
+  for (const id of binned) trash[id] = { ...old[id], gone: now };
+  for (const id of Object.keys(library)) {
+    delete trash[id];
+    if (recent[id]) recent[id] = { id, seen: recent[id].seen };
+  }
+  for (const p of Object.values(library)) p.size = (await store.getBytesInUse(allKeys(writes[`k:${p.id}`]))) + bytes(writes[`g:${p.id}`]);
+  await store.set({ ...writes, library, folders, labels, trash, recent, layoutMod: now, ...extra });
+  await release(Object.values(before).flatMap(allKeys), []); // 换下来、谁也不用了的旧译文
+  return { papers: Object.keys(library).length, folders: folders.length, binned };
 });
 
 // ---------- 清理 ----------

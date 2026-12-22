@@ -932,7 +932,12 @@ const api = {
   },
   addFolder: ({ name, parent }) => library.addFolder(name, parent),
   renameFolder: ({ id, name }) => library.renameFolder(id, name),
-  removeFolder: ({ id }) => library.removeFolder(id),
+  async removeFolder({ id, all }) {
+    if (!all) return library.removeFolder(id);
+    const ids = await library.removeFolderAll(id);
+    await cloud.forget(ids);
+    return ids.length;
+  },
   foldFolder: ({ id, folded }) => (id ? library.foldFolder(id, folded) : saveSettings({ looseFolded: folded })),
   setFolder: ({ ids, folder }) => library.setFolder(ids, folder),
   movePaper: ({ id, folder, before }) => library.movePaper(id, folder, before),
@@ -1040,8 +1045,12 @@ const api = {
     const folder = library.folderTree(await library.listFolders()).find((f) => f.id === p.folder);
     return { name: fileName(p), text: await paperMarkdown(p, { labels: await describedLabels(), path: folder?.path || '' }) };
   },
-  importPaper: ({ bundle }) => cloud.mergePaper(bundle),
-  importLayout: ({ layout }) => cloud.mergeLayout(layout),
+  /** 导入，整个换掉文献库。译文等内容设置页已经写好，这里只收索引 */
+  async importAll({ papers, layout }) {
+    const { binned, ...count } = await cloud.replaceAll(papers, layout);
+    syncNow().catch(() => {});
+    return { ...count, binned: binned.length };
+  },
   async listModels({ settings }) {
     return listModels(settings);
   },
