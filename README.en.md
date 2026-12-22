@@ -90,17 +90,17 @@ Use your Claude, ChatGPT or Antigravity plan without an API key, or connect Deep
 Then open a paper and click the Refract icon. [This one](https://arxiv.org/abs/2403.03507) is a good first try.
 
 <details>
-<summary><b>One more step for Claude, ChatGPT or Antigravity on your Mac</b></summary>
+<summary><b>One more step for Claude, ChatGPT or Antigravity on your Mac (skip this if you use an API key)</b></summary>
 
 <br>
 
-Extensions can't run local programs, so a small connector is needed. In Terminal, go to the unzipped folder and run:
+Extensions can't run local programs, so a small connector is needed. Automatic backup uses it too. Install it once per computer: in Terminal, go to the unzipped folder and run:
 
 ```bash
 bash native-host/install.sh
 ```
 
-It doesn't need admin rights. It does need Python 3.8 or later (run `xcode-select --install` if you don't have it). The settings page then walks you through installing and signing in to the official program. You sign in on the official page; Refract never reads or stores your credentials.
+It doesn't need admin rights, and it runs only while Chrome is using it. It does need Python 3.8 or later (run `xcode-select --install` if you don't have it). The settings page then walks you through installing and signing in to the official program. You sign in on the official page; Refract never reads or stores your credentials.
 
 To uninstall:
 

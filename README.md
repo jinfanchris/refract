@@ -91,17 +91,17 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 打开一篇论文，点工具栏上的 Refract 图标，就开始了。可以先拿 [这篇](https://arxiv.org/abs/2403.03507) 试试。
 
 <details>
-<summary><b>用本机的 Claude、ChatGPT 或 Antigravity，要多做一步</b></summary>
+<summary><b>用本机的 Claude、ChatGPT 或 Antigravity，要多做一步（用 API key 的可以跳过）</b></summary>
 
 <br>
 
-浏览器插件不能直接运行本机程序，需要装一个很小的连接程序。在终端进入解压出来的文件夹，运行：
+浏览器插件不能直接运行本机程序，需要装一个很小的连接程序。自动备份到云盘文件夹也靠它。每台电脑装一次就行，在终端进入解压出来的文件夹，运行：
 
 ```bash
 bash native-host/install.sh
 ```
 
-不需要管理员权限，需要 Python 3.8 以上（没有时先运行 `xcode-select --install`）。装好后，设置页会带你完成官方程序的安装和登录。登录在官方页面里进行，Refract 不读取也不保存你的账号凭据。
+不需要管理员权限，也不会一直在后台运行，Chrome 用到时才启动它。需要 Python 3.8 以上（没有时先运行 `xcode-select --install`）。装好后，设置页会带你完成官方程序的安装和登录。登录在官方页面里进行，Refract 不读取也不保存你的账号凭据。
 
 卸载：
 
