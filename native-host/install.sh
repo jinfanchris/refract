@@ -17,7 +17,8 @@ STAGE="" # 临时文件夹，退出时清掉
 trap 'if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi' EXIT
 
 NAME="com.paper_translator.claude"
-EXTENSION_ID="odofkbbnlmnepghigndablmmoddblcef"
+# 从 GitHub 下载的版本，和 Chrome 应用商店的版本
+EXTENSION_IDS="odofkbbnlmnepghigndablmmoddblcef ldlnjccmiiadjoecjpkbinhbkjlkbdmo"
 PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215"
 PYTHON_SHA_arm64="d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
 PYTHON_SHA_x86_64="f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
@@ -150,12 +151,12 @@ RUN
 
   while IFS= read -r dir; do
     mkdir -p "$dir/NativeMessagingHosts"
-    "$python" - "$dir/NativeMessagingHosts/$NAME.json" "$NAME" "$TARGET/run.sh" "$EXTENSION_ID" <<'PY'
+    "$python" - "$dir/NativeMessagingHosts/$NAME.json" "$NAME" "$TARGET/run.sh" "$EXTENSION_IDS" <<'PY'
 import json, sys
-path, name, run, ext = sys.argv[1:]
+path, name, run, ids = sys.argv[1:]
 with open(path, "w", encoding="utf-8") as f:
     json.dump({"name": name, "description": "Refract connector for local Claude Code, Codex and Antigravity",
-               "path": run, "type": "stdio", "allowed_origins": ["chrome-extension://%s/" % ext]}, f, indent=2)
+               "path": run, "type": "stdio", "allowed_origins": ["chrome-extension://%s/" % i for i in ids.split()]}, f, indent=2)
 PY
   done < <(browsers)
   say "连接程序装好了。回到浏览器里的 Refract 设置页，那里会自动更新，这个窗口可以关掉。" "Connector installed. Go back to Refract's settings in your browser. It updates by itself, and you can close this window."
