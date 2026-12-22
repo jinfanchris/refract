@@ -186,7 +186,7 @@ Don't remove the extension first: removing it deletes the local library.
 
 | To | Do this |
 | --- | --- |
-| Translate a paper | Click the icon on a paper's web page or PDF |
+| Translate a paper | Open its PDF or full-text HTML and click the icon |
 | Translate the whole paper at once | Click “Translate all” in the toolbar, or change the setting |
 | Switch between original and translation | Click the icon again, or use the toolbar switch |
 | Understand a sentence | Select it |
@@ -195,7 +195,7 @@ Don't remove the extension first: removing it deletes the local library.
 | Look up an author | Click the name |
 | Change models | Click the model name in the toolbar |
 | Find a paper you've read | Search the library by title, label or concept. `SIGIR 2023` and `SIGIR'23` both work |
-| Open the knowledge base | Click the icon on any page that isn't a paper |
+| Open the knowledge base | Click the icon on an abstract page or any page that isn't a paper |
 
 A [detailed guide](docs/guide.md) is available in Chinese.
 

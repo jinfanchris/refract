@@ -302,7 +302,8 @@ async function showFrom() {
   const { from } = await chrome.storage.session.get('from');
   $('from').hidden = !from || Date.now() - from.at > 60000;
   if ($('from').hidden) return;
-  $('from-text').textContent = T`“${from.title}”不像论文，所以打开了知识库。`;
+  const name = from.title.length > 40 ? `${from.title.slice(0, 40)}…` : from.title; // 太长会把后半句挤掉
+  $('from-text').textContent = from.abstract ? T`这是摘要页。打开论文的 PDF 或 HTML 全文，再点图标就会翻译。` : T`“${name}”不像论文，所以打开了知识库。`;
   $('from-go').onclick = () => PT.api('translateTab', { id: from.id });
 }
 $('from-close').onclick = () => {

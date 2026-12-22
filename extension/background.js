@@ -92,9 +92,9 @@ async function openOptions(from, section) {
 const KB = chrome.runtime.getURL('kb/kb.html');
 
 // 已经开着就切过去。from 是刚才点图标的那个网页，知识库里给一个“还是要翻译它”的按钮
-async function openKb(from = null) {
+async function openKb(from = null, abstract = false) {
   const [opened] = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [KB] }).catch(() => []);
-  if (from) await chrome.storage.session.set({ from: { id: from.id, title: from.title || from.url, at: Date.now() } });
+  if (from) await chrome.storage.session.set({ from: { id: from.id, title: from.title || from.url, abstract, at: Date.now() } });
   if (!opened) return void chrome.tabs.create({ url: KB });
   await chrome.tabs.update(opened.tabId, { active: true });
   await chrome.windows.update(opened.windowId, { focused: true });
@@ -112,7 +112,7 @@ chrome.storage.local.get('reopen').then(async ({ reopen }) => {
 
 chrome.action.onClicked.addListener((tab) => run(tab));
 
-// 论文页面就翻译（再点切换原文和译文），其他页面打开知识库。force 为 true 时不判断，直接翻译
+// 论文的 PDF 和网页全文就翻译（再点切换原文和译文）；摘要页和其他页面打开知识库。force 为 true 时不判断，直接翻译
 async function run(tab, force = false) {
   const url = tab.url || '';
   if (url.startsWith(VIEWER)) {
@@ -125,36 +125,21 @@ async function run(tab, force = false) {
   const pdfs = probe?.type === 'application/pdf' ? [url.split('#')[0]] : !probe && looksPdf ? [url] : probe?.pdfs || [];
   if (probe?.active) return void chrome.tabs.sendMessage(tab.id, { type: 'pt-toggle' }).catch(() => {});
   const known = probe && (await library.listPapers()).some((p) => p.formats.html?.url === url.split('#')[0]);
-  if (!pdfs.length && !(probe?.paper || known || (probe && force))) return openKb(probe && tab);
+  const readable = probe && (force || (!probe.thin && (probe.paper || known)));
+  if (!pdfs.length && !readable) return openKb(probe && tab, probe?.thin);
   if (!isConfigured(await getSettings())) return openOptions(tab);
   if (pdfs.length) return openPdf(tab.id, pdfs);
-  if (probe.full && !force) return openFullText(tab.id, url.split('#')[0], probe);
   await startOnPage(tab.id);
 }
 
 // pdfs 里第一个是这篇论文的固定地址，后面的是备用的下载地址
-/** 摘要页：直接译全文。以前译过网页版或 PDF 的，回到那一版，译文用存下的，不再花 token */
-async function openFullText(tabId, page, { full, title, doi }) {
-  const paper = await library.savedPaper({ url: /^https?:\/\/([\w-]+\.)?arxiv\.org\//.test(page) ? page : full[0], title, doi });
-  const { pdf, html } = paper?.formats || {};
-  const share = (f) => (f?.total ? f.done / f.total : 0);
-  if (html && html.url !== page && !/\/abs\//.test(html.url) && share(html) > share(pdf)) {
-    await chrome.scripting.executeScript({ target: { tabId }, func: () => (globalThis.__ptLeaving = true) });
-    await chrome.tabs.update(tabId, { url: html.url });
-    return startWhenReady(tabId, '');
-  }
-  if (share(pdf)) return chrome.tabs.update(tabId, { url: viewerUrl(pdf.url) });
-  await openPdf(tabId, full, () => startOnPage(tabId)); // 取不到 PDF（没有订阅等）就译这一页
-}
-
-async function openPdf(tabId, pdfs, orElse) {
+async function openPdf(tabId, pdfs) {
   const [url] = pdfs;
   if (/^https?:/.test(url) && !/^https?:\/\/([\w-]+\.)?arxiv\.org\//.test(url) && !(await reachable(url))) {
     chrome.action.setBadgeText({ tabId, text: '…' }).catch(() => {});
     const file = await fetchInTab(tabId, pdfs);
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     if (file) await saveFile(url, file);
-    else if (orElse) return orElse();
     else if (pdfs.length > 1) return tellPage(tabId, T`没能取到这篇论文的 PDF。请先确认你在这个网站能下载它（可能要登录，或者通过学校的网络访问），再点一次插件图标。`);
   }
   await chrome.tabs.update(tabId, { url: viewerUrl(url) });
@@ -203,28 +188,18 @@ async function probePage(tabId) {
             pdfs = [u.href, src];
           }
         }
-        // 摘要页：页面上没有正文，但说了 PDF 在哪
-        const meta = (name) => document.querySelector(`meta[name="${name}" i]`)?.content?.trim() || '';
-        let full = null;
-        if (paper && !pdfs.length) {
+        // 只有摘要、没有正文的论文页（arXiv 摘要页、会议论文集的介绍页等）：不翻译
+        let thin = false;
+        if (paper && !pdfs.length && !has('article.ltx_document, .ltx_page_content')) {
           let body = 0;
           for (const el of document.querySelectorAll('p, div, [role="paragraph"]')) {
             const n = el.textContent.length;
             // 供复制的 BibTeX、EndNote 引用格式不算正文
             if (n >= 300 && !/^\s*(@\w+\s*\{|%0 |TY {2}-)/.test(el.textContent) && !el.closest('li, footer, nav, aside') && !el.querySelector('p, div, ul, ol, table, section, script, style')) body += n;
           }
-          const here = location.pathname.match(/^(.*\/doi\/)(?:abs\/)?(10\.\d{4,9}\/.+)$/);
-          const link = meta('citation_pdf_url');
-          if (body < 6000 && link) {
-            const u = new URL(link, location.href);
-            if (u.host === location.host) u.protocol = location.protocol; // 有的网站这里还写着 http
-            full = [u.href];
-          } else if (body < 6000 && here && [...document.links].some((a) => /\/doi\/(e?pdf|pdfdirect|reader)\//.test(a.pathname) && a.pathname.endsWith(here[2]))) {
-            const at = `${location.origin}${here[1]}`;
-            full = [`${at}pdf/${here[2]}`, `${at}pdf/${here[2]}?download=true`, `${at}pdfdirect/${here[2]}?download=true`];
-          }
+          thin = body < (has('meta[name="citation_pdf_url" i]') ? 6000 : 3500);
         }
-        return { pdfs, full, title: meta('citation_title'), doi: meta('citation_doi').replace(/^(doi:|https?:\/\/(dx\.)?doi\.org\/)/i, ''), type: document.contentType, active: Boolean(globalThis.__paperTranslator), leaving: Boolean(globalThis.__ptLeaving), paper };
+        return { pdfs, thin, type: document.contentType, active: Boolean(globalThis.__paperTranslator), leaving: Boolean(globalThis.__ptLeaving), paper };
       },
     });
     return r?.result;
@@ -260,7 +235,7 @@ async function openFromLibrary({ id, format, spot, newTab }, sender) {
   if (kind === 'html') startWhenReady(tab.id); // 论文主页（page）只打开，由用户在那里点图标
 }
 
-async function startWhenReady(tabId, mode = 'library') {
+async function startWhenReady(tabId) {
   for (let i = 0; i < 200; i++) {
     await new Promise((r) => setTimeout(r, 400));
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -269,7 +244,7 @@ async function startWhenReady(tabId, mode = 'library') {
     const probe = await probePage(tabId);
     if (!probe) return; // 打不开的网址
     if (probe.leaving) continue;
-    if (!probe.active) await startOnPage(tabId, mode);
+    if (!probe.active) await startOnPage(tabId, 'library');
     return;
   }
 }
