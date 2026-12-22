@@ -1,0 +1,234 @@
+// 翻译任务：查缓存、分批、并发、校验、重试。网页和 PDF 共用。
+(() => {
+  const PT = (globalThis.PT ||= {});
+
+  PT.api = async (name, args = {}) => {
+    const r = await chrome.runtime.sendMessage({ api: name, ...args });
+    if (!r) throw new Error(T`插件后台没有响应，请刷新页面重试`);
+    if (!r.ok) throw Object.assign(new Error(r.message), { code: r.code });
+    return r.value;
+  };
+
+  const LIMITS = {
+    openai: { chars: 2600, count: 12 },
+    // 每次调用本机 Claude 都有一两秒启动时间，批次大一点更划算。
+    claude: { chars: 4500, count: 24 },
+    // Codex 要等整批写完才返回，批次小一点才能早些看到译文
+    codex: { chars: 3200, count: 16 },
+    // Antigravity 每次要带上一万多 token 的固定说明，批次大一点
+    agy: { chars: 8000, count: 40 },
+  };
+  const MAX_ROUNDS = 3;
+
+  PT.Job = class {
+    /**
+     * @param segments [{ id, text }]，id 从 1 开始且唯一
+     * @param rank     (segment) => number，越小越先翻译（用来优先翻译看得见的部分）
+     * @param paper    { url, title, doi, arxiv, format, refs }，用来登记到文献库；refs 是参考文献标题
+     * @param signals  { head, meta, open }，首页文字和正文里找到的代码、数据集，用来打自动标签
+     * @param mode     'library' 只读存档，缺的段落等用户点“继续”；'fresh' 不用其他模型的旧译文
+     * @param onSaved  文献库里的记录更新后调用
+     */
+    constructor({ segments, context, config, rank, paper, signals, mode, onSegment, onState, onSaved }) {
+      Object.assign(this, { segments, context, config, rank, paper, signals, mode, onSegment, onState, onSaved });
+      this.used = new Set(); // 这一页的译文出自哪些模型：'来源|模型名'
+      this.state = 'idle'; // idle | running | paused | done | error
+      this.status = new Map(segments.map((s) => [s.id, { seg: s, done: false, round: 0, failed: false }]));
+      this.error = null;
+      this.batchId = 0;
+      this.batches = new Map();
+    }
+
+    /** 译文里不是当前模型出的那些：[[来源, 模型名]] */
+    get reused() {
+      return [...this.used].map((u) => u.split('|')).filter(([p, m]) => p !== this.config.provider || m !== this.config.model);
+    }
+
+    /** 从引用里加进文献库、一段都还没译过：先看原文，点“译文”才开始 */
+    get untouched() {
+      return Boolean(this.archive) && this.state === 'paused' && !this.counts.done;
+    }
+
+    /** 换模型：没译的段落改用新的，译好的不动 */
+    setModel(config) {
+      Object.assign(this.config, config);
+      this.#notify();
+      this.#pump();
+    }
+
+    get counts() {
+      let done = 0;
+      let failed = 0;
+      for (const s of this.status.values()) {
+        if (s.done) done++;
+        else if (s.failed) failed++;
+      }
+      return { total: this.status.size, done, failed };
+    }
+
+    #set(state, error = null) {
+      this.state = state;
+      this.error = error;
+      this.#notify();
+    }
+
+    #notify() {
+      this.onState?.(this);
+    }
+
+    async start() {
+      if (this.state === 'running') return;
+      if (this.untouched) Object.assign(this, { looked: false, mode: '' }); // 现在才真的开始，按平常打开的论文重新查一遍缓存
+      this.archive = false;
+      for (const s of this.status.values()) if (!s.done) Object.assign(s, { round: 0, failed: false });
+      this.#set('running');
+      this.#connect();
+      if (!this.looked) {
+        this.looked = true;
+        const todo = this.segments;
+        const { id, hits, used } = await new Promise((resolve) => {
+          this.onLookup = resolve;
+          this.port.postMessage({ type: 'lookup', texts: todo.map((s) => s.text), paper: this.paper, abstract: this.context.abstract, signals: this.signals, mode: this.mode });
+        });
+        this.paperId = id;
+        used.forEach((u) => this.used.add(u));
+        hits.forEach((text, i) => text && this.#accept(todo[i].id, text, true));
+        this.onSaved?.();
+        if (this.state !== 'running') return;
+        if (this.mode === 'library' && this.counts.done < todo.length) {
+          this.archive = true;
+          this.waited = !this.counts.done;
+          return this.#set('paused');
+        }
+      }
+      this.queue = this.#makeBatches([...this.status.values()].filter((s) => !s.done).map((s) => s.seg));
+      this.#pump();
+    }
+
+    pause() {
+      if (this.state !== 'running') return;
+      this.port?.postMessage({ type: 'cancel' });
+      this.batches.clear();
+      this.#set('paused');
+      setTimeout(() => this.onSaved?.(), 2000); // 后台隔一会儿才统一登记
+    }
+
+    stop() {
+      this.pause();
+      this.#disconnect();
+    }
+
+    #connect() {
+      if (this.port) return;
+      this.port = chrome.runtime.connect({ name: 'pt-translate' });
+      this.port.onMessage.addListener((m) => this.#onMessage(m));
+      this.port.onDisconnect.addListener(() => {
+        this.#disconnect();
+        if (this.state === 'running') this.#set('error', { message: T`插件后台被中断，点“重试”继续` });
+      });
+      // 定时发消息，避免后台在等模型返回时被 Chrome 休眠。
+      this.pinger = setInterval(() => this.port?.postMessage({ type: 'ping' }), 20000);
+    }
+
+    #disconnect() {
+      clearInterval(this.pinger);
+      try {
+        this.port?.disconnect();
+      } catch {
+        // 已断开
+      }
+      this.port = null;
+      this.batches.clear();
+    }
+
+    #makeBatches(segments) {
+      const { chars, count } = LIMITS[this.config.provider] || LIMITS.openai;
+      const out = [];
+      let cur = [];
+      let size = 0;
+      for (const s of segments) {
+        if (cur.length && (size + s.text.length > chars || cur.length >= count)) {
+          out.push(cur);
+          cur = [];
+          size = 0;
+        }
+        cur.push(s);
+        size += s.text.length;
+      }
+      if (cur.length) out.push(cur);
+      return out;
+    }
+
+    #pump() {
+      if (this.state !== 'running') return;
+      while (this.batches.size < this.config.concurrency && this.queue?.length) {
+        let best = 0;
+        if (this.rank) {
+          const score = this.queue.map((b) => Math.min(...b.map(this.rank)));
+          best = score.indexOf(Math.min(...score));
+        }
+        const [segs] = this.queue.splice(best, 1);
+        const batch = ++this.batchId;
+        this.batches.set(batch, segs);
+        this.port.postMessage({ type: 'batch', batch, segments: segs.map(({ id, text }) => ({ id, text })), context: this.context });
+      }
+      if (!this.batches.size && this.queue && !this.queue.length) {
+        this.port.postMessage({ type: 'finish', failed: this.counts.failed });
+        this.#set('done');
+      }
+    }
+
+    #accept(id, raw, cached = false, scope = '') {
+      const st = this.status.get(id);
+      if (!st || st.done) return;
+      const text = PT.cleanTranslation(st.seg.text, raw);
+      if (!text || PT.missingTokens(st.seg.text, text).length) return;
+      st.done = true;
+      st.failed = false;
+      if (!cached) {
+        this.succeeded = true;
+        this.used.add(scope.split('|').slice(0, 2).join('|'));
+        this.port?.postMessage({ type: 'accept', source: st.seg.text, text, scope });
+      }
+      this.onSegment(st.seg, text);
+      this.#notify();
+    }
+
+    #onMessage(m) {
+      if (m.type === 'lookup') return this.onLookup?.(m);
+      if (m.type === 'saved') {
+        this.#disconnect();
+        return this.onSaved?.();
+      }
+      const segs = this.batches.get(m.batch);
+      if (!segs) return;
+      if (m.type === 'segment') return this.#accept(m.id, m.text, false, m.scope);
+      this.batches.delete(m.batch);
+      if (m.type === 'error') {
+        // 后台已经按退避策略重试过。单个批次被接口拒绝（code: request）只影响这一批，其余错误停下来告诉用户。
+        if (m.code !== 'request' || !this.succeeded) {
+          this.port.postMessage({ type: 'cancel' });
+          this.batches.clear();
+          return this.#set('error', { message: m.message, code: m.code });
+        }
+        for (const s of segs) {
+          const st = this.status.get(s.id);
+          if (!st.done) st.failed = true;
+        }
+        this.#notify();
+        return this.#pump();
+      }
+      // 没拿到合格译文的段落拆小了再试，超过次数就保留原文并计入失败数。
+      const again = segs.map((s) => this.status.get(s.id)).filter((s) => !s.done);
+      const retry = [];
+      for (const s of again) {
+        if (++s.round < MAX_ROUNDS) retry.push(s.seg);
+        else s.failed = true;
+      }
+      const step = m.truncated ? Math.max(1, Math.ceil(retry.length / 2)) : segs.length > 1 && retry.length === segs.length ? Math.ceil(retry.length / 2) : 1;
+      for (let i = 0; i < retry.length; i += step) this.queue.unshift(retry.slice(i, i + step));
+      this.#notify();
+      this.#pump();
+    }
+  };
+})();

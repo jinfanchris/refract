@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF 翻译 · Refract</title>
+  <link rel="icon" href="../icons/32.png">
+  <link rel="stylesheet" href="../theme.css">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <header>
+    <div class="progress" id="progress"></div>
+    <span class="name" id="name"></span>
+    <span class="status" id="status" role="status">正在打开</span>
+    <button type="button" id="action" class="act" hidden></button>
+    <div class="part pages"><input id="page" inputmode="numeric" aria-label="页码" value="1"><span>/ <span id="total">–</span></span></div>
+    <div class="part zoom"><button type="button" id="zoom-out" aria-label="缩小" title="缩小">−</button><button type="button" id="zoom-fit" title="适合宽度"></button><button type="button" id="zoom-in" aria-label="放大" title="放大">+</button></div>
+    <div class="part tools">
+      <button type="button" id="explain" class="switch" role="switch" aria-checked="false" title="选中文字后，在右侧结合上下文解释">划词解释<i></i></button>
+      <button type="button" id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" hidden><span></span></button>
+    </div>
+    <div class="part"><div class="seg" id="view" role="group" aria-label="显示"><button type="button" data-view="translated" aria-pressed="true">译文</button><button type="button" data-view="original" aria-pressed="false">原文</button></div></div>
+    <div class="part"><button type="button" id="more" class="icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"></button></div>
+  </header>
+  <div class="update" id="update" role="alert" hidden></div>
+  <main id="pages" tabindex="-1"></main>
+  <script src="../lib/words-tw.js"></script>
+  <script src="../lib/words-en.js"></script>
+  <script src="../lib/i18n.js"></script>
+  <script src="../lib/build.js"></script>
+  <script src="../lib/tokens.js"></script>
+  <script src="../lib/refs.js"></script>
+  <script src="../lib/job.js"></script>
+  <script src="../lib/candy.js"></script>
+  <script src="../lib/names.js"></script>
+  <script src="../lib/signals.js"></script>
+  <script src="../content/ui.js"></script>
+  <script src="../content/menus.js"></script>
+  <script src="../content/panel.js"></script>
+  <script src="../content/side.js"></script>
+  <script src="../content/labels.js"></script>
+  <script src="../content/library.js"></script>
+  <script src="layout.js"></script>
+  <script src="typeset.js"></script>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

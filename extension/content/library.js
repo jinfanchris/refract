@@ -1,0 +1,673 @@
+// 文献库：按多级文件夹排列的论文树，每篇下面是标签。阅读时放在左侧（可收起），知识库页面里也用它做导航。
+(() => {
+  const PT = (globalThis.PT ||= {});
+  const { el } = PT;
+
+  PT.formatSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+  PT.formatDay = (t) => {
+    const d = new Date(t);
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString(T.locale(), { year: sameYear ? undefined : 'numeric', month: 'long', day: 'numeric' });
+  };
+  PT.paperName = (p) => p.title || p.name || Object.values(p.formats)[0].url;
+  PT.latestFormat = (p) => Object.entries(p.formats).sort((a, b) => b[1].at - a[1].at)[0][0];
+
+  const CSS = () => `${PT.BASE_CSS}${PT.LABEL_CSS}${PT.LABEL_SHEET_CSS}
+    .shelf { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--width); display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
+    .head { flex: none; display: flex; align-items: center; height: 44px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+    .head b { flex: 1; font-size: 14px; }
+    .head button { display: inline-flex; padding: 6px; color: var(--dim); }
+    .head button:hover { color: var(--fg); }
+    .tab { position: fixed; left: 0; top: calc(var(--top) + 90px); writing-mode: vertical-rl; letter-spacing: 2px; padding: 12px 6px; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; box-shadow: 0 2px 10px rgb(0 0 0 / .1); }
+    input { font: inherit; color: var(--fg); background: var(--quote); border: 1px solid transparent; border-radius: 7px; padding: 6px 10px; }
+    input:focus { outline: none; border-color: var(--accent); }
+    .find { flex: none; display: flex; align-items: center; gap: 4px; margin: 10px 8px 4px 12px; }
+    .find input { flex: 1; min-width: 0; }
+    .find button { display: inline-flex; padding: 7px; color: var(--dim); }
+    .find button:hover, .find button[aria-expanded=true] { color: var(--fg); background: var(--hover); }
+    .find button.has { color: #fff; background: #2447ff; }
+    .active { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px 12px 3px; font-size: 12px; }
+    .active .chip { padding: 0 8px; gap: 6px; line-height: 21px; border-radius: 6px; }
+    .active .chip > span { padding: 0; }
+    .active .chip > span:last-child { font-size: 10px; opacity: .75; }
+    .clear { padding: 1px 4px; color: var(--link); }
+    .clear:hover { background: none; text-decoration: underline; }
+    .menu.wide { display: flex; flex-direction: column; width: 244px; max-width: none; max-height: min(480px, 72vh); padding: 0; overflow: hidden; border-radius: 12px; box-shadow: 0 14px 44px rgb(0 0 0 / .2); }
+    .fhead { flex: none; display: flex; align-items: center; gap: 2px; padding: 9px 8px 9px 16px; border-bottom: 1px solid var(--line); }
+    .fhead b { flex: 1; font-size: 13px; }
+    .menu .fhead button { display: block; width: auto; padding: 3px 8px; font-size: 12.5px; }
+    .menu .fhead .wipe { color: var(--link); }
+    .menu .fhead .x { color: var(--dim); }
+    .menu .fhead [hidden] { display: none; }
+    .fbody { overflow: auto; overscroll-behavior: contain; padding: 4px 8px 10px; }
+    .fname { padding: 10px 8px 3px; color: var(--dim); font-size: 11.5px; }
+    .menu button.opt { display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; }
+    .opt i { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin: 0; border: 2px solid; border-radius: 5px; font: 800 9px/1 system-ui, sans-serif; }
+    .opt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+    .opt em { flex: none; color: var(--dim); font: 400 11.5px/1 var(--mono); }
+    .opt[aria-checked=true] span { font-weight: 600; }
+    .row { position: relative; display: flex; align-items: flex-start; }
+    .row:hover { background: var(--hover); }
+    .folder { padding: 0 34px 0 calc(8px + var(--depth, 0) * 14px); margin-top: 1px; }
+    .folder > button.name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 7px 4px; text-align: left; font-weight: 600; }
+    .folder > button.name:hover { background: none; }
+    .folder .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .folder svg { flex: none; width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.8; transition: transform .12s; }
+    .folder [aria-expanded=true] svg { transform: rotate(90deg); }
+    .count { color: var(--dim); font: 400 11px/1.4 var(--mono); }
+    .folder input { flex: 1; min-width: 0; margin: 3px 0; padding: 4px 8px; }
+    .drop { background: var(--hover); box-shadow: inset 0 0 0 2px var(--accent); }
+    .row.above::before, .row.below::after { content: ""; position: absolute; z-index: 1; left: 12px; right: 10px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+    .row.above::before { top: -1px; }
+    .row.below::after { bottom: -1px; }
+    .row.moving { opacity: .4; }
+    .row.moving, .row.moving * { cursor: grabbing; }
+    .edge { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+    .edge::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity .12s; }
+    .edge:hover::after, .edge:focus-visible::after, .edge.on::after { opacity: 1; }
+    .edge:focus-visible { outline: none; }
+    .tidy { padding: 2px 12px 8px 28px; font-size: 12.5px; color: var(--dim); }
+    .tidy button { padding: 3px 0; color: var(--link); text-align: left; }
+    .tidy button:hover { background: none; text-decoration: underline; }
+    .tidy button + button { margin-left: 12px; }
+    .todo { display: inline-block; margin-top: 3px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--dim); font-size: 10.5px; line-height: 15px; vertical-align: 1px; white-space: nowrap; }
+    .paper { display: block; padding: 7px 10px 8px calc(28px + var(--depth, 0) * 14px); cursor: pointer; }
+    .paper > button.name { display: block; width: 100%; padding: 0 22px 0 0; text-align: left; border-radius: 0; }
+    .paper > button.name:hover { background: none; }
+    .paper .labels { margin: 5px 22px 0 0; } /* 右边统一在标题换行的那条边，不伸到“⋯”下面 */
+    .paper.current { background: var(--quote); box-shadow: inset 3px 0 var(--accent); }
+    .paper .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+    .dots { position: absolute; right: 6px; top: 5px; padding: 1px 6px; color: var(--dim); opacity: 0; }
+    .row:hover .dots, .dots:focus-visible, .dots[aria-expanded=true] { opacity: 1; }
+    .empty { padding: 10px 16px 10px 28px; color: var(--dim); }
+    .foot { flex: none; display: flex; align-items: center; padding: 8px 8px 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+    .foot span { flex: 1; }
+    .foot.said { padding-block: 10px; background: color-mix(in srgb, var(--accent) 12%, var(--bg)); color: var(--fg); font-size: 13px; }
+    .foot button { color: var(--link); }
+    .menu { position: fixed; min-width: 150px; max-width: 230px; max-height: 320px; overflow: auto; padding: 5px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 28px rgb(0 0 0 / .18); font-size: 13px; line-height: 1.45; }
+    .menu button { display: block; width: 100%; padding: 6px 10px; text-align: left; }
+    .menu:not(.wide) button.on::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+    .menu i { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 3px; vertical-align: -1px; }
+    .menu .note { padding: 6px 10px 2px; color: var(--dim); font-size: 12px; }
+    .danger { color: var(--danger); }`;
+
+  const caret = () => {
+    const t = document.createElement('template');
+    t.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5"/></svg>';
+    return t.content.firstChild;
+  };
+
+  PT.Library = class {
+    /** 正在看的论文页面设置：onSpot(标签 id, 网址) 跳到原文里提到代码、数据集的地方，找不到返回 false */
+    onSpot = null;
+
+    /**
+     * top       离窗口顶部的距离
+     * open      一开始是否展开；窗口太窄时会临时收起
+     * url       正在看的论文
+     * width     宽度，可以拖右边框改
+     * onLayout  展开、收起或改变宽度后调用
+     * onPick    (paper) 点论文时调用；不给就直接打开它
+     * onFilter  搜索的字或选中的标签变化时调用，用 hit(论文) 判断要不要显示
+     */
+    constructor({ top = 0, open = true, width = PT.LIBRARY_WIDTH, url = '', onLayout, onPick, onFilter }) {
+      Object.assign(this, { url, width, onLayout, onPick, onFilter, papers: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, filter: '', picks: [], editing: null });
+      this.wanted = open;
+      this.roomy = true;
+      this.forced = false;
+      this.host = document.createElement('paper-translator-library');
+      const shadow = this.host.attachShadow({ mode: 'closed' });
+      this.root = el('div', 'root');
+      this.root.style.setProperty('--top', `${top}px`);
+      this.#setWidth(width);
+      this.search = Object.assign(el('input'), { type: 'search', placeholder: T`搜索标题、标签或概念`, oninput: () => {
+        this.filter = this.search.value.trim().toLowerCase();
+        this.#render();
+        this.onFilter?.();
+      } });
+      this.search.setAttribute('aria-label', T`搜索标题、标签或概念`);
+      this.funnel = Object.assign(el('button', '', PT.icon('filter')), { type: 'button', title: T`按标签筛选`, onclick: () => this.#openFilter() });
+      this.funnel.setAttribute('aria-label', T`按标签筛选`);
+      this.funnel.setAttribute('aria-haspopup', 'menu');
+      this.finder = el('div', 'find', this.search, this.funnel);
+      this.active = el('div', 'active');
+      this.tree = el('div', 'tree');
+      this.foot = el('span');
+      const tool = (name, text, onclick) => {
+        const b = Object.assign(el('button', '', PT.icon(name)), { type: 'button', title: text, onclick });
+        b.setAttribute('aria-label', text);
+        return b;
+      };
+      const tags = tool('tag', T`管理标签`, () => PT.openLabels(this));
+      const add = tool('folder', T`新建文件夹`, () => this.#newFolder());
+      const hide = tool('hide', T`收起文献库`, () => this.#toggle(false));
+      const kb = Object.assign(el('button', '', T`打开知识库`), { onclick: () => PT.api('openKb') });
+      this.shelf = el('nav', 'shelf', el('div', 'head', el('b', '', T`文献库`), tags, add, onPick ? '' : hide), this.finder, this.active, this.tree, el('div', 'foot', this.foot, onPick ? '' : kb), this.#edge());
+      this.shelf.setAttribute('aria-label', T`文献库`);
+      this.tab = Object.assign(el('button', 'tab', T`文献库`), { onclick: () => this.#toggle(true) });
+      this.menu = el('div', 'menu');
+      this.menu.hidden = true;
+      this.root.append(this.shelf, this.tab, this.menu);
+      // 点了菜单项以后它可能已经被子菜单换掉，所以看事件经过的路径，不看 e.target
+      this.root.addEventListener('click', (e) => !e.composedPath().some((n) => n === this.menu || n === this.funnel || n.className === 'dots') && this.#closeMenu());
+      // 网页自己的快捷键不要抢走这里的输入
+      for (const type of ['keydown', 'keyup', 'keypress']) this.host.addEventListener(type, (e) => e.key !== 'Escape' && e.stopPropagation());
+      // 菜单重画后焦点可能已经不在里面，所以在整页上听
+      this.onKey = (e) => {
+        if (e.key !== 'Escape' || this.menu.hidden) return;
+        e.stopPropagation();
+        this.#closeMenu();
+      };
+      document.addEventListener('keydown', this.onKey, true);
+      this.outside = (e) => e.target !== this.host && this.#closeMenu();
+      document.addEventListener('mousedown', this.outside);
+      shadow.append(el('style', '', CSS()), this.root);
+      document.documentElement.append(this.host);
+      this.#show();
+      this.refresh();
+    }
+
+    // ---------- 宽度 ----------
+
+    #setWidth(width) {
+      this.width = Math.round(Math.max(180, Math.min(560, innerWidth * 0.6, width)));
+      this.root.style.setProperty('--width', `${this.width}px`);
+      // 页面据此让出位置，见 html.css、viewer.css、kb.css
+      document.documentElement.style.setProperty('--pt-library', `${this.width}px`);
+      this.edge?.setAttribute('aria-valuenow', this.width);
+    }
+
+    #edge() {
+      const edge = this.edge = Object.assign(el('div', 'edge'), { tabIndex: 0, title: T`拖动调整宽度，双击恢复默认` });
+      for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': T`文献库宽度`, 'aria-valuemin': 180, 'aria-valuemax': 560, 'aria-valuenow': this.width })) edge.setAttribute(k, v);
+      const done = () => {
+        this.onLayout?.();
+        PT.api('setLibraryWidth', { width: this.width });
+      };
+      edge.onpointerdown = (e) => {
+        if (e.button) return;
+        e.preventDefault();
+        edge.setPointerCapture(e.pointerId);
+        edge.classList.add('on');
+        const offset = e.clientX - this.width;
+        edge.onpointermove = (m) => this.#setWidth(m.clientX - offset);
+        edge.onpointerup = edge.onpointercancel = () => {
+          edge.onpointermove = edge.onpointerup = edge.onpointercancel = null;
+          edge.classList.remove('on');
+          done();
+        };
+      };
+      edge.ondblclick = () => {
+        this.#setWidth(PT.LIBRARY_WIDTH);
+        done();
+      };
+      edge.onkeydown = (e) => {
+        const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        this.#setWidth(this.width + step);
+        done();
+      };
+      return edge;
+    }
+
+    get visible() {
+      return this.wanted && (this.roomy || this.forced);
+    }
+
+    #show() {
+      this.shelf.hidden = !this.visible;
+      this.tab.hidden = this.visible;
+    }
+
+    #toggle(open) {
+      this.wanted = open;
+      this.forced = open && !this.roomy; // 自己点开的，窄一点也给看
+      this.#show();
+      PT.api('setLibrary', { open });
+      this.onLayout?.();
+    }
+
+    /** 页面告诉它还放不放得下 */
+    fit(roomy) {
+      if (roomy === this.roomy) return;
+      this.roomy = roomy;
+      this.forced = false;
+      this.#show();
+    }
+
+    async refresh(current = this.current) {
+      this.current = current;
+      const got = await PT.api('library').catch(() => null);
+      if (got) Object.assign(this, got); // papers、folders（按上下级排好）、labels、kinds、bytes（全部缓存占用）
+      this.#render();
+    }
+
+    async #change(name, args) {
+      this.#closeMenu();
+      await PT.api(name, args).catch(() => {});
+      await this.refresh();
+    }
+
+    remove() {
+      document.removeEventListener('mousedown', this.outside);
+      document.removeEventListener('keydown', this.onKey, true);
+      document.documentElement.style.removeProperty('--pt-library');
+      if (!document.documentElement.getAttribute('style')) document.documentElement.removeAttribute('style');
+      this.host.remove();
+    }
+
+    // ---------- 树 ----------
+
+    /** 这篇符不符合搜索的字和选中的标签 */
+    hit(p) {
+      if (!PT.passes(p, this.picks, this.labels)) return false;
+      if (!this.filter) return true;
+      if (`${p.title} ${p.name || ''} ${(p.tags || []).join(' ')} ${p.id}`.toLowerCase().includes(this.filter)) return true;
+      return PT.searchLabel(this.filter, Object.values(PT.labelsOf(p, this)).flat().flatMap(({ def, item }) => [...PT.labelNames(def, item), def.full || '']));
+    }
+
+    /** 选中或取消一个标签 */
+    toggleLabel(id) {
+      this.picks = this.picks.includes(id) ? this.picks.filter((x) => x !== id) : [...this.picks, id];
+      this.#render();
+      this.onFilter?.();
+    }
+
+    #clearPicks() {
+      this.picks = [];
+      this.#render();
+      this.onFilter?.();
+    }
+
+    /** 点了 Code、Dataset 右边的箭头：正在看的就地跳过去，别的论文先打开再跳 */
+    async spot(p, id, url) {
+      if (p.id === this.current && this.onSpot) {
+        if (!this.onSpot(id, url)) this.#say(T`原文里没有找到说到它的那句话`, null, 6000);
+        return;
+      }
+      await PT.api('openPaper', { id: p.id, format: PT.latestFormat(p), spot: id }).catch((e) => this.#say(e.message));
+    }
+
+    /** 从别处点过来的，论文打开后接着跳 */
+    async takeSpot(id) {
+      const s = await PT.api('takeSpot', { id }).catch(() => null);
+      if (s && !this.onSpot?.(s.label, s.url)) this.#say(T`原文里没有找到说到它的那句话`, null, 6000);
+    }
+
+    /** 在底部显示一句话；action 是 [文字, 点了做什么] */
+    #say(text, action = null, time = 4000) {
+      clearTimeout(this.saying);
+      this.said = [`${text} `, ...(action ? [Object.assign(el('button', '', action[0]), { type: 'button', onclick: () => {
+        this.said = null;
+        action[1]();
+      } })] : [])];
+      this.foot.replaceChildren(...this.said);
+      this.foot.parentNode.classList.add('said');
+      this.saying = setTimeout(() => {
+        this.said = null;
+        this.#render();
+      }, time);
+    }
+
+    #openFilter() {
+      if (this.opener === this.funnel) return this.#closeMenu();
+      this.#closeMenu();
+      this.opener = this.funnel;
+      this.funnel.setAttribute('aria-expanded', 'true');
+      const fill = () => {
+        const top = this.menu.querySelector('.fbody')?.scrollTop || 0;
+        this.menu.replaceChildren(...PT.labelPicker(this, {
+          toggle: (id) => {
+            this.toggleLabel(id);
+            fill();
+          },
+          clear: () => {
+            this.#clearPicks();
+            fill();
+          },
+          close: () => this.#closeMenu(),
+        }));
+        this.menu.querySelector('.fbody').scrollTop = top;
+      };
+      fill();
+      const r = this.finder.getBoundingClientRect();
+      this.menu.className = 'menu wide';
+      this.menu.hidden = false;
+      Object.assign(this.menu.style, { left: `${r.left}px`, top: `${r.bottom + 6}px` });
+    }
+
+    #render() {
+      this.picks = this.picks.filter((id) => this.labels.some((l) => l.id === id && !l.gone));
+      const narrowed = Boolean(this.filter || this.picks.length);
+      const shown = this.papers.filter((p) => this.hit(p));
+      const labelled = this.papers.some((p) => p.labels?.length);
+      this.finder.hidden = this.papers.length < 6 && !labelled && !narrowed;
+      this.funnel.hidden = !labelled;
+      this.funnel.classList.toggle('has', this.picks.length > 0);
+      this.active.hidden = !this.picks.length;
+      this.active.replaceChildren(...this.picks.map((id) => {
+        const l = this.labels.find((x) => x.id === id);
+        const b = Object.assign(el('button', 'chip', el('span', '', l.name), el('span', '', '✕')), { type: 'button', title: T`取消筛选`, onclick: () => this.toggleLabel(id) });
+        Object.assign(b.style, { background: l.color, color: PT.ink(l.color) });
+        b.setAttribute('aria-label', T`取消筛选 ${l.name}`);
+        return b;
+      }), ...(this.picks.length > 1 ? [Object.assign(el('button', 'clear', T`全部清除`), { type: 'button', onclick: () => this.#clearPicks() })] : []));
+      this.foot.parentNode.classList.toggle('said', Boolean(this.said));
+      if (!this.said) this.foot.textContent = this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
+      const total = (id) => shown.filter((p) => this.#placeOf(p) === id).length + this.#children(id).reduce((n, f) => n + total(f.id), 0);
+      const branch = (parent) => this.#children(parent).flatMap((f) => {
+        const count = total(f.id);
+        if (narrowed && !count) return [];
+        const open = narrowed ? true : !f.folded;
+        return [this.#folder(f, count, open), ...(open ? [...branch(f.id), ...shown.filter((p) => this.#placeOf(p) === f.id).map((p) => this.#paper(p, f.depth + 1))] : [])];
+      });
+      // “未分类”一直在，不能改名和删除。新译的论文先落在这里，所以放最上面
+      const rows = [];
+      const loose = shown.filter((p) => !this.#placeOf(p));
+      if (!narrowed || loose.length) {
+        const open = narrowed || !this.looseFolded;
+        rows.push(this.#folder({ id: '', name: T`未分类`, depth: 0 }, loose.length, open));
+        if (open && !narrowed && this.folders.length && (loose.length || this.tidied)) rows.push(this.#tidy(loose));
+        if (open) rows.push(...loose.map((p) => this.#paper(p, 1)));
+      }
+      rows.push(...branch(''));
+      if (!this.papers.length) rows.push(el('div', 'empty', T`还没有译过论文。译过的会自动列在这里，再打开不用重新翻译。`));
+      else if (!shown.length) rows.push(el('div', 'empty', T`没有匹配的论文`));
+      const top = this.tree.scrollTop;
+      this.tree.replaceChildren(...rows);
+      this.tree.scrollTop = top;
+      const input = this.tree.querySelector('.folder input');
+      if (input) {
+        input.scrollIntoView({ block: 'nearest' });
+        input.select();
+      }
+    }
+
+    #children(parent) {
+      return this.folders.filter((f) => f.parent === parent);
+    }
+
+    /** f 是不是在 top 里面（包括 top 自己） */
+    #under(id, top) {
+      for (let f = this.folders.find((x) => x.id === id); f; f = this.folders.find((x) => x.id === f.parent)) if (f.id === top) return true;
+      return false;
+    }
+
+    /** “未分类”下面的一行：按现有的文件夹分配。放完可以撤销 */
+    #tidy(loose) {
+      const box = el('div', 'tidy');
+      const last = this.tidied;
+      if (last) {
+        box.append(`${last.placed.length ? T`放好了 ${last.placed.length} 篇` : T`没有放动`}${last.left ? T`，${last.left} 篇没有合适的文件夹` : ''} `);
+        if (last.placed.length) {
+          box.append(Object.assign(el('button', '', T`撤销`), { onclick: async () => {
+            this.tidied = null;
+            await this.#change('setFolder', { ids: last.placed, folder: '' });
+          } }));
+        }
+        return box;
+      }
+      const b = Object.assign(el('button', '', T`按现有文件夹分配这 ${loose.length} 篇`), { title: T`用一次模型。只放进已有的文件夹，不会新建；没有合适的就留在这里`, onclick: async () => {
+        b.disabled = true;
+        b.textContent = T`正在分配`;
+        try {
+          this.tidied = await PT.api('assignPapers');
+          await this.refresh();
+          setTimeout(() => {
+            this.tidied = null;
+            this.#render();
+          }, 20000);
+        } catch (e) {
+          b.disabled = false;
+          b.textContent = T`没有分配成功，点这里重试（${e.message}）`;
+        }
+      } });
+      box.append(b);
+      return box;
+    }
+
+    #folder(f, count, open) {
+      const row = el('div', 'row folder');
+      row.style.setProperty('--depth', f.depth);
+      if (this.editing === f.id && f.id) {
+        const input = Object.assign(el('input'), { value: f.name });
+        input.setAttribute('aria-label', T`文件夹名`);
+        let done = false;
+        const finish = (save) => {
+          if (done) return;
+          done = true;
+          this.editing = null;
+          if (save && [T`未分类`, '未分类'].includes(input.value.trim())) {
+            this.#render();
+            this.#say(T`“${input.value.trim()}”是固定的文件夹，请换个名字`);
+          } else if (save && input.value.trim() && input.value !== f.name) this.#change('renameFolder', { id: f.id, name: input.value });
+          else this.#render();
+        };
+        input.onkeydown = (e) => {
+          if (e.isComposing) return; // 输入法选字时的回车不算
+          if (e.key === 'Enter') finish(true);
+          if (e.key === 'Escape') finish(false);
+        };
+        input.onblur = () => finish(true);
+        row.append(input);
+        return row;
+      }
+      const name = el('button', 'name', caret(), el('span', 'label', f.name), el('span', 'count', String(count)));
+      name.setAttribute('aria-expanded', open);
+      name.onclick = () => {
+        if (f.id) f.folded = open;
+        else this.looseFolded = open;
+        this.#render();
+        PT.api('foldFolder', { id: f.id, folded: open });
+      };
+      row.append(name);
+      if (f.id) {
+        row.append(this.#dots(T`文件夹“${f.name}”`, () => [
+          [T`新建子文件夹`, () => this.#newFolder(f.id)],
+          [T`重命名`, () => {
+            this.editing = f.id;
+            this.#closeMenu();
+            this.#render();
+          }],
+          [f.parent ? T`删除，里面的移到上一级` : T`删除文件夹，论文留下`, () => this.#change('removeFolder', { id: f.id }), 'danger'],
+        ]));
+      }
+      row.ondragenter = (e) => this.dragging && e.preventDefault();
+      if (f.id) this.#draggable(row, { folder: f.id }, f.name);
+      this.#droppable(row, (at) => {
+        const { paper, folder } = this.dragging;
+        // 论文拖到文件夹名上放进去，排在最前
+        if (paper) return ['drop', () => this.#change('movePaper', { id: paper, folder: f.id, before: this.papers.find((p) => this.#placeOf(p) === f.id)?.id })];
+        // 文件夹拖到“未分类”上：移到最外层。拖到另一个文件夹上：靠上、靠下是排在它前后，中间是放进它里面
+        if (!f.id) return ['above', () => this.#change('moveFolder', { id: folder, parent: '', before: null })];
+        if (this.#under(f.id, folder)) return null;
+        if (at < 0.28) return ['above', () => this.#change('moveFolder', { id: folder, parent: f.parent, before: f.id })];
+        const inside = open && (this.#children(f.id).length || count);
+        if (at > 0.72 && !inside) {
+          const mates = this.#children(f.parent).filter((x) => x.id !== folder);
+          return ['below', () => this.#change('moveFolder', { id: folder, parent: f.parent, before: mates[mates.findIndex((x) => x.id === f.id) + 1]?.id || null })];
+        }
+        return ['drop', () => this.#change('moveFolder', { id: folder, parent: f.id, before: null })];
+      });
+      return row;
+    }
+
+    // ---------- 拖动 ----------
+
+    #placeOf(p) {
+      return this.folders.some((f) => f.id === p.folder) ? p.folder : '';
+    }
+
+    #draggable(row, what, text) {
+      row.draggable = true;
+      row.ondragstart = (e) => {
+        this.dragging = what;
+        this.#closeMenu();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', text);
+        setTimeout(() => row.classList.add('moving')); // 等浏览器截好拖动的影子再变淡
+      };
+      row.ondragend = () => {
+        this.dragging = null;
+        row.classList.remove('moving');
+      };
+    }
+
+    /** plan(在这一行里从上到下的位置，0 到 1) → [提示样式, 放下时做什么]，不能放就返回 null */
+    #droppable(row, plan) {
+      const clear = () => row.classList.remove('drop', 'above', 'below');
+      const at = (e) => {
+        const r = row.getBoundingClientRect();
+        return this.dragging && plan((e.clientY - r.top) / r.height);
+      };
+      row.ondragenter = (e) => at(e) && e.preventDefault();
+      row.ondragover = (e) => {
+        const hit = at(e);
+        clear();
+        if (!hit) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        row.classList.add(hit[0]);
+      };
+      row.ondragleave = clear;
+      row.ondrop = (e) => {
+        e.preventDefault();
+        clear();
+        at(e)?.[1]();
+      };
+    }
+
+    #paper(p, depth) {
+      const title = PT.paperName(p);
+      const button = Object.assign(el('button', 'name', el('span', 'title', title), Object.values(p.formats).some((f) => f.done) ? '' : el('span', 'todo', T`未翻译`)), { title });
+      const row = el('div', `row paper${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), this.#dots(title, () => this.#paperMenu(p)));
+      // 不能直接返回判断结果：onclick 返回 false 会取消点击，标签上的网址就打不开了
+      row.onclick = (e) => {
+        if (!e.target.closest('.chip, .dots')) this.#pick(p);
+      };
+      row.style.setProperty('--depth', depth);
+      if (p.id === this.current) button.setAttribute('aria-current', 'page');
+      this.#draggable(row, { paper: p.id }, title);
+      this.#droppable(row, (at) => {
+        const { paper } = this.dragging;
+        if (!paper || paper === p.id) return null;
+        const after = at > 0.5;
+        const mates = this.papers.filter((x) => this.#placeOf(x) === this.#placeOf(p) && x.id !== paper);
+        const before = after ? mates[mates.indexOf(p) + 1]?.id : p.id;
+        return [after ? 'below' : 'above', () => this.#change('movePaper', { id: paper, folder: this.#placeOf(p), before })];
+      });
+      return row;
+    }
+
+    #paperMenu(p) {
+      const items = [];
+      if (p.formats.html) items.push([T`打开网页版`, () => this.#open(p, 'html')]);
+      if (p.formats.pdf) items.push([T`打开 PDF 版`, () => this.#open(p, 'pdf')]);
+      if (p.formats.page) items.push([T`打开论文主页`, () => this.#open(p, 'page')]);
+      const targets = [...this.folders, { id: '', path: T`未分类` }].filter((f) => f.id !== this.#placeOf(p));
+      items.push([T`标签`, () => this.#labelMenu(p.id)]);
+      items.push([T`导出这一篇`, async () => {
+        this.#closeMenu();
+        try {
+          const { name, text } = await PT.api('exportPaper', { id: p.id });
+          const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+          Object.assign(document.createElement('a'), { href: url, download: name }).click();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } catch (e) {
+          this.#say(e.message);
+        }
+      }]);
+      items.push([T`移到文件夹`, () => this.#fillMenu([
+        ...targets.map((f) => [f.path, () => this.#change('setFolder', { ids: [p.id], folder: f.id })]),
+        [T`新建文件夹…`, async () => {
+          const id = await PT.api('addFolder', { name: T`新文件夹` });
+          this.editing = id;
+          await this.#change('setFolder', { ids: [p.id], folder: id });
+        }],
+      ], T`移到`)]);
+      items.push([T`删除`, async () => {
+        this.#closeMenu();
+        if (!await PT.confirmDelete(1, PT.paperName(p))) return;
+        await this.#change('removePapers', { ids: [p.id] });
+        this.#say(T`已移到回收站，在设置里能找到`, [T`撤销`, () => this.#change('restorePapers', { ids: [p.id] })], 12000);
+      }, 'danger']);
+      return items;
+    }
+
+    /** 勾选这篇论文的标签；会议标签只列它自己有的 */
+    #labelMenu(id) {
+      const p = this.papers.find((x) => x.id === id);
+      if (!p) return this.#closeMenu();
+      const has = (l) => Boolean(p.labels?.some((x) => x.id === l.id));
+      const list = this.labels.filter((l) => !l.gone && (has(l) || !l.id.startsWith('venue:'))).sort((a, b) => b.id.startsWith('u:') - a.id.startsWith('u:'));
+      this.#fillMenu([
+        ...list.map((l) => [l.name, async () => {
+          await PT.api('setPaperLabel', { paper: id, id: l.id, on: !has(l) }).catch(() => {});
+          await this.refresh();
+          this.#labelMenu(id);
+        }, has(l) ? 'on' : '', l.color]),
+        [T`新建标签…`, () => {
+          this.#closeMenu();
+          PT.openLabels(this, { paper: id, create: true });
+        }],
+        [T`管理标签…`, () => {
+          this.#closeMenu();
+          PT.openLabels(this);
+        }],
+      ]);
+    }
+
+    async #newFolder(parent = '') {
+      this.#closeMenu();
+      this.editing = await PT.api('addFolder', { name: T`新文件夹`, parent });
+      await this.refresh();
+    }
+
+    // ---------- 菜单 ----------
+
+    #dots(name, items) {
+      const b = el('button', 'dots', '⋯');
+      b.setAttribute('aria-label', T`${name} 的操作`);
+      b.setAttribute('aria-haspopup', 'menu');
+      b.onclick = () => {
+        if (this.opener === b) return this.#closeMenu();
+        this.#closeMenu();
+        this.opener = b;
+        b.setAttribute('aria-expanded', 'true');
+        const r = b.getBoundingClientRect();
+        this.#fillMenu(items());
+        this.menu.hidden = false;
+        Object.assign(this.menu.style, { left: `${r.left}px`, top: `${Math.min(r.bottom + 2, innerHeight - this.menu.offsetHeight - 8)}px` });
+      };
+      return b;
+    }
+
+    #fillMenu(items, note = '') {
+      this.menu.replaceChildren(...(note ? [el('div', 'note', note)] : []), ...items.map(([text, run, cls = '', color = '']) => {
+        const dot = color ? el('i') : '';
+        if (dot) dot.style.background = color;
+        return Object.assign(el('button', cls, dot, text), { onclick: run });
+      }));
+      if (!this.menu.hidden) this.menu.style.top = `${Math.min(this.menu.offsetTop, innerHeight - this.menu.offsetHeight - 8)}px`;
+    }
+
+    #closeMenu() {
+      this.menu.hidden = true;
+      this.menu.className = 'menu';
+      this.opener?.setAttribute('aria-expanded', 'false');
+      this.opener = null;
+    }
+
+    #pick(p) {
+      if (this.onPick) return this.onPick(p);
+      this.#open(p, PT.latestFormat(p));
+    }
+
+    #open(p, format) {
+      this.#closeMenu();
+      if (p.id === this.current && p.formats[format].url === this.url) return; // 正在看的就是它
+      PT.api('openPaper', { id: p.id, format }).catch((e) => this.tree.prepend(el('div', 'empty danger', e.message)));
+    }
+  };
+})();

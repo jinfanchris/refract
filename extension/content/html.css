@@ -1,0 +1,23 @@
+/* 正在翻译的段落变淡，译文到了恢复；译文不改动页面原有样式 */
+[data-pt-state="pending"] { opacity: .5; transition: opacity .25s; }
+[data-pt-state="done"] { transition: opacity .25s; }
+paper-translator-panel, paper-translator-side, paper-translator-library, paper-translator-menu { all: initial; position: fixed; z-index: 2147483647; }
+/* 引用：淡底色提示可以悬浮和点击 */
+a[data-pt-ref] { background: rgb(26 86 196 / .1); border-radius: 3px; cursor: pointer; -webkit-user-drag: none; }
+a[data-pt-ref]:hover { background: rgb(26 86 196 / .22); }
+/* 从标签跳过来的那一段 */
+[data-pt-spot] { background: rgb(255 214 74 / .45) !important; box-shadow: 0 0 0 4px rgb(255 214 74 / .45); border-radius: 2px; }
+/* 论文开头的作者名，点了看这位作者 */
+::highlight(pt-author) { text-decoration: underline dotted rgb(120 130 150); }
+html[data-pt-author], html[data-pt-author] * { cursor: pointer !important; }
+/* 给顶部工具栏和左右两边让出位置，尺寸和 ui.js 里的一致 */
+html[data-pt-bar] { margin-top: 44px !important; scroll-padding-top: 56px; }
+@media (min-width: 900px) {
+  html[data-pt-side] { margin-right: 380px !important; }
+  html[data-pt-library] { margin-left: var(--pt-library, 260px) !important; }
+  html:is([data-pt-side], [data-pt-library]) { overflow-x: clip; }
+}
+@media print {
+  paper-translator-panel, paper-translator-side, paper-translator-library, paper-translator-menu { display: none; }
+  html:is([data-pt-bar], [data-pt-side], [data-pt-library]) { margin: 0 !important; }
+}

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Refract",
+  "version": "1.0.0",
+  "default_locale": "en",
+  "description": "__MSG_about__",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxXon69s2UiJ1IqaapvYppH7g+HZrT0nuaMgvi683NdqtkqoSAnC2pViVUVGkFT0zh4qK0v+NDA13jqd8230S3kDwU99MzCxBGMdcVWO1AiKpsKYt1IWvIMV5XgBoPGkWKazBSIK44o8acpbPUzt0e1EHb/iDHv8tGEkc0d1yyBe7xzl9wIBd38hiyaG8BZmVB8QpBSOeMM7qjL8vC1y3UVUCIa1Dakg5Mam79HgFYYezJFJkGoLKENfFySvfN8JkhY91mcevx+fnRYqmHIdFo/08p0lx4FcSngmU9zyX88v+xMdBKZcnrkK5cFKNEtLkTSoyFxOCMk9X18M6MtfWgwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "unlimitedStorage", "nativeMessaging", "contextMenus"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Refract",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "options_ui": { "page": "options/options.html", "open_in_tab": true },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

@@ -1,0 +1,22 @@
+/* 配色：阅读页、知识库、设置页共用；网页里的面板用 content/ui.js 里同样的一份 */
+:root { color-scheme: light dark; --bg: #fff; --fg: #0f1629; --dim: #5a6580; --line: #dfe4f0; --accent: #2447ff; --hover: #eef2ff; --quote: #f4f6fc; --link: #1f4fe0; --danger: #c4283a; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1120; --fg: #e8edfb; --dim: #95a1bf; --line: #242c45; --accent: #5ce1ff; --hover: #182038; --quote: #141a2e; --link: #7db4ff; --danger: #ff8b94; } }
+/* 顶部工具栏不分深浅色，一直是深底 */
+header { --bg: #0b1020; --fg: #eaf0ff; --dim: #93a0c2; --line: #1f2947; --accent: #5ce1ff; --hover: #1a2342; --danger: #ff9aa2; color-scheme: dark; background: var(--bg); color: var(--fg); }
+/* 后台是旧版时的提示条 */
+[hidden] { display: none !important; }
+.update { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 16px; background: #fff4d6; color: #4a3500; border-bottom: 1px solid #ecd9a0; }
+.update button { font: inherit; font-weight: 600; color: inherit; background: #fff; border: 1px solid #d8c078; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+.update button:hover { background: #fffaf0; }
+/* 下拉框：箭头和边缘留出间距，列表在下方展开，不盖住原来的框 */
+select { appearance: none; padding-right: 32px !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237d879d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 12px !important; cursor: pointer; }
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select::picker-icon { display: none; }
+  select:open { border-color: var(--accent); }
+  ::picker(select) { position-area: block-end span-inline-end; position-try-fallbacks: block-start span-inline-end; min-width: anchor-size(width); max-height: 340px; margin: 6px 0; padding: 5px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 12px 36px rgb(0 0 0 / .18); }
+  option { padding: 7px 12px; border-radius: 7px; cursor: pointer; }
+  option:hover, option:focus-visible { background: var(--hover); outline: none; }
+  option:checked { background: var(--quote); font-weight: 600; }
+  option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+}

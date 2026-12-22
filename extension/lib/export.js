@@ -1,0 +1,38 @@
+// 导出一个压缩包：论文平铺在 papers 里，一篇一个 Markdown 文件；索引.md 按多级文件夹列出它们；refract-data 是用来导回插件的数据。
+import { readLibrary, listFolders, folderTree } from './library.js';
+import { packPaper, packLayout } from './cloud.js';
+import { DATA, paperMarkdown, nameAll, indexMarkdown } from './markdown.js';
+import { zip, unzip } from './zip.js';
+
+/** 全部论文 → zip */
+export async function exportAll(labels, onStep) {
+  const [library, tree] = [await readLibrary(), folderTree(await listFolders())];
+  const root = `Refract-${new Date().toLocaleDateString('sv')}`;
+  const files = [];
+  const list = Object.values(library).sort((a, b) => (a.rank ?? -a.added) - (b.rank ?? -b.added));
+  const names = nameAll(list);
+  files.push({ name: `${root}/${T`索引`}.md`, text: indexMarkdown(list, tree, labels, names) });
+  for (const [i, p] of list.entries()) {
+    onStep(i + 1, list.length);
+    files.push({ name: `${root}/papers/${names.get(p.id)}`, text: await paperMarkdown(p, { labels, path: tree.find((f) => f.id === p.folder)?.path || '' }) });
+    files.push({ name: `${root}/${DATA}/papers/${i + 1}.json`, text: JSON.stringify(await packPaper(p.id)) });
+  }
+  files.push({ name: `${root}/${DATA}/library.json`, text: JSON.stringify(await packLayout()) });
+  return { name: `${root}.zip`, blob: await zip(files), count: list.length };
+}
+
+/** 读回来：导出的 zip、旧版的单个 json，或备份文件夹里的一篇。返回 { papers, layout } */
+export async function readExport(file) {
+  const wrong = () => new Error(T`这不是 Refract 导出的文件`);
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] === 0x50 && head[1] === 0x4b) {
+    const got = await unzip(file, (n) => n.includes(`${DATA}/`) && n.endsWith('.json') && !n.startsWith('__MACOSX'));
+    const layout = [...got].find(([n]) => n.endsWith(`${DATA}/library.json`))?.[1];
+    if (!layout) throw wrong();
+    return { layout: JSON.parse(layout), papers: [...got].filter(([n]) => n.includes(`${DATA}/papers/`)).map(([, text]) => JSON.parse(text)) };
+  }
+  const all = JSON.parse(await file.text());
+  if (all.v === 1 && Array.isArray(all.papers)) return all;
+  if (all.v === 1 && all.id && all.meta) return { papers: [all], layout: null };
+  throw wrong();
+}

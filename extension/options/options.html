@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设置 · Refract</title>
+  <link rel="icon" href="../icons/32.png">
+  <link rel="stylesheet" href="../theme.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="update" id="update" role="alert" hidden></div>
+  <main>
+    <nav>
+      <button type="button" class="back" id="leave"></button>
+      <h1 class="brand"><img src="../icons/icon.svg" alt="">Refract</h1>
+      <a href="#model">翻译模型</a>
+      <a href="#reading">阅读</a>
+      <a href="#data">文献库与备份</a>
+      <a href="#spend">用量分析</a>
+    </nav>
+    <div class="panes">
+    <section id="model">
+      <h2>翻译模型</h2>
+      <div class="choices" role="radiogroup" aria-label="模型来源">
+        <label class="choice"><input type="radio" name="provider" value="claude"><span><b>本机 Claude Code</b><small>用你的 Claude 套餐</small><em class="state" id="state-claude" hidden></em></span></label>
+        <label class="choice"><input type="radio" name="provider" value="codex"><span><b>本机 ChatGPT</b><small>用你的 ChatGPT 套餐</small><em class="state" id="state-codex" hidden></em></span></label>
+        <label class="choice"><input type="radio" name="provider" value="agy"><span><b>本机 Antigravity</b><small>用你的 Google 账号</small><em class="state" id="state-agy" hidden></em></span></label>
+        <label class="choice"><input type="radio" name="provider" value="openai"><span><b>OpenAI 兼容接口</b><small>填接口地址和 API key</small><em class="state" id="state-openai" hidden></em></span></label>
+      </div>
+
+      <div class="panel" data-for="local">
+        <ol class="steps" id="steps">
+          <li id="step-host"><b>装连接程序</b><div class="todo">
+            <p>浏览器插件不能直接运行本机的程序，需要一个很小的连接程序。只用装一次，更新插件后可能要再装。</p>
+            <p>在访达里打开插件所在的文件夹，双击“安装连接程序.command”。如果提示无法打开，右键点它再选“打开”。</p>
+            <p class="or">也可以在终端里进入那个文件夹，运行 ./native-host/install.sh</p>
+          </div></li>
+          <li id="step-app"><b>安装 <span class="app"></span></b><div class="todo">
+            <p>没有在这台电脑上找到它。点下面的按钮会打开“终端”，运行官方的安装命令，装好后接着让你登录。</p>
+            <pre id="install-cmd"></pre>
+            <button type="button" class="primary" id="do-install">打开终端安装</button> <a id="install-doc" target="_blank" rel="noopener noreferrer">官方说明</a>
+          </div></li>
+          <li id="step-login"><b>登录你自己的账号</b><div class="todo">
+            <p>点下面的按钮会打开“终端”，运行官方的登录命令，再跳到浏览器里的官方登录页。登录只在官方页面里进行，插件看不到你的账号和密码。</p>
+            <button type="button" class="primary" id="do-login">打开终端登录</button>
+          </div></li>
+        </ol>
+        <p class="status" id="local-status" role="status"><span class="dot"></span><span class="msg">正在检测</span><button type="button" id="logout" hidden>退出登录</button><button type="button" id="recheck">重新检测</button><small id="logout-note" role="status"></small></p>
+        <label class="field"><span>模型</span>
+          <select id="claudeModel" data-for="claude">
+            <option value="haiku">Haiku（最快，最省额度）</option>
+            <option value="sonnet">Sonnet（质量和速度均衡）</option>
+            <option value="opus">Opus（质量最好，较慢，最耗额度）</option>
+          </select>
+          <select id="codexModel" data-for="codex"><option value="">Codex 的默认模型</option></select>
+          <select id="agyModel" data-for="agy"><option value="">Antigravity 的默认模型</option></select>
+          <small>译过的论文会继续用存下的译文。想换新模型，打开论文后点“用新模型重译”。</small>
+        </label>
+        <p class="notice" data-for="codex">用量计入 ChatGPT 套餐的 Codex 额度。译文要等一批全部写完才出现，所以比 Claude 晚一点看到第一段。</p>
+        <p class="notice" data-for="agy">Google 的条款允许在本机运行官方 agy，但不许把它当成纯粹的模型代理，也不许多人共用。批量翻译是否算在内没有明说，最坏的情况是 Antigravity 被停用，不影响 Google 账号。建议只在自己看论文时用。</p>
+      </div>
+
+      <div class="panel" data-for="openai">
+        <label class="field"><span>服务商</span>
+          <select id="preset">
+            <option value="">自定义</option>
+            <option value="https://api.openai.com/v1">OpenAI</option>
+            <option value="https://api.deepseek.com/v1">DeepSeek</option>
+            <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+            <option value="https://api.anthropic.com/v1">Anthropic（API key）</option>
+            <option value="http://localhost:11434/v1">Ollama（本机）</option>
+          </select>
+        </label>
+        <label class="field"><span>接口地址</span><input id="baseUrl" type="url" spellcheck="false" placeholder="https://…/v1"></label>
+        <label class="field"><span>API key</span><input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="只保存在这台电脑上"></label>
+        <div class="field"><span id="model-label">模型</span>
+          <div class="inline"><input id="modelName" list="models" aria-labelledby="model-label" spellcheck="false" placeholder="输入模型名，或点右边获取列表"><button type="button" id="fetch-models">获取列表</button></div>
+          <datalist id="models"></datalist>
+          <small id="models-msg" role="status"></small>
+        </div>
+        <details>
+          <summary>附加请求参数</summary>
+          <label class="field"><span data-raw>JSON</span><textarea id="extraBody" rows="2" spellcheck="false" placeholder='{"reasoning_effort": "low"}'></textarea></label>
+          <small>会合并进请求体。推理模型默认会先思考再翻译，比较慢，可以在这里调低。</small>
+        </details>
+      </div>
+
+      <div class="actions"><button type="button" class="primary" id="test">测试翻译一句</button><span id="test-msg" role="status"></span></div>
+    </section>
+
+    <section id="reading" hidden>
+      <h2>阅读</h2>
+      <label class="field"><span>界面语言</span>
+        <select id="ui"><option value="auto">跟随 Chrome</option><option value="zh-CN" data-raw>简体中文</option><option value="zh-TW" data-raw>繁體中文</option><option value="en" data-raw>English</option></select>
+      </label>
+      <label class="field"><span>论文译成</span>
+        <select id="lang" data-raw><option>简体中文</option><option>繁體中文</option><option>English</option><option>日本語</option><option>한국어</option><option>Français</option><option>Deutsch</option><option>Español</option></select>
+      </label>
+      <label class="field"><span>PDF 译文字体</span>
+        <select id="pdfFont"><option value="serif">宋体（接近论文原貌）</option><option value="sans">黑体（屏幕上更清楚）</option></select>
+      </label>
+      <label class="field"><span>划词解释</span>
+        <input type="checkbox" class="switch" id="explain">
+        <small>选中词语或句子，在右侧结合上下文解释。每个新问题用一次模型。</small>
+      </label>
+      <label class="field"><span>同时翻译几批</span>
+        <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option><option>12</option></select>
+        <small>越大越快。接口提示限流时调小。</small>
+      </label>
+      <label class="field"><span>OpenAlex 密钥</span>
+        <input id="openalexKey" type="password" autocomplete="off" spellcheck="false" placeholder="可选，只保存在这台电脑上">
+        <small>查作者和引用用的免费论文库，搜索次数每天有限。填自己的免费密钥，额度是原来的 10 倍。<a href="https://openalex.org/settings/api-key" target="_blank" rel="noopener noreferrer">去申请</a></small>
+        <small id="openalex-msg" role="status"></small>
+      </label>
+    </section>
+
+    <section id="data" hidden>
+      <h2>文献库与备份</h2>
+      <div class="card">
+        <div class="line"><div><b>这台电脑</b><small id="usage"></small></div><button type="button" id="kb">打开知识库</button></div>
+        <p class="tip" id="stray-note" hidden><small id="stray-text"></small> <button type="button" class="link" id="stray">清理</button></p>
+      </div>
+      <div class="card">
+        <div class="line" id="cloud-on" hidden>
+          <div><b><span class="dot" id="cloud-dot"></span>自动备份</b><small><button type="button" class="link" id="cloud-reveal" title="在访达中显示"></button> <span id="cloud-msg" role="status"></span></small></div>
+          <button type="button" id="cloud-act"></button>
+        </div>
+        <div id="cloud-off" hidden>
+          <b>自动备份</b>
+          <small>移除插件或换电脑时，论文、译文和笔记会丢。选一个云盘文件夹自动备份，换电脑时选同一个就能读回来。</small>
+          <div class="inline"><select id="places" aria-label="备份到"></select><button type="button" class="primary" id="cloud-connect">开启</button></div>
+        </div>
+        <div id="cloud-none" hidden><b>自动备份</b><small>需要先在“翻译模型”里装好连接程序。</small></div>
+        <p class="tip" id="cloud-restore-row" hidden><small>备份里还有这台电脑上没有的论文。</small> <button type="button" class="link" id="cloud-restore">从备份恢复</button></p>
+      </div>
+      <div class="card">
+        <div class="line"><div><b>回收站</b><small id="bin-note"></small></div><button type="button" id="bin-restore" hidden>全部恢复</button><button type="button" id="bin-clear" hidden>清空</button></div>
+        <ul class="bin" id="bin" hidden></ul>
+      </div>
+      <details>
+        <summary>手动导出、导入和清空</summary>
+        <p class="links"><button type="button" class="link" id="export">导出全部论文</button><button type="button" class="link" id="import">从文件导入</button><button type="button" class="link danger" id="clear">清空这台电脑上的数据</button></p>
+        <input type="file" id="import-file" accept=".zip,.json,application/zip,application/json" hidden>
+      </details>
+      <p id="file-msg" role="status"></p>
+    </section>
+
+    <section id="spend" hidden>
+      <div class="line top"><h2>用量分析</h2>
+        <div class="seg" id="spend-range" role="radiogroup" aria-label="时间范围">
+          <label><input type="radio" name="range" value="7"><span>近 7 天</span></label>
+          <label><input type="radio" name="range" value="30" checked><span>近 30 天</span></label>
+          <label><input type="radio" name="range" value="0"><span>全部</span></label>
+        </div>
+      </div>
+      <div id="spend-body"></div>
+      <div class="foot" id="spend-foot" hidden><small id="spend-note"></small> <button type="button" class="link danger" id="spend-clear">清空用量记录</button></div>
+    </section>
+    </div>
+    <p class="saved" id="saved" role="status"></p>
+  </main>
+  <script src="../lib/words-tw.js"></script>
+  <script src="../lib/words-en.js"></script>
+  <script src="../lib/i18n.js"></script>
+  <script src="../lib/build.js"></script>
+  <script src="../lib/job.js"></script>
+  <script src="../lib/candy.js"></script>
+  <script src="../content/ui.js"></script>
+  <script src="../content/menus.js"></script>
+  <script src="../content/labels.js"></script>
+  <script src="../content/library.js"></script>
+  <script type="module" src="options.js"></script>
+  <script type="module" src="spend.js"></script>
+</body>
+</html>

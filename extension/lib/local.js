@@ -1,0 +1,81 @@
+// 通过 Chrome Native Messaging 调用本机的 Claude Code、ChatGPT（Codex）或 Antigravity。
+// 登录由它们自己完成，插件不接触、不保存任何账号凭据。
+import { LlmError } from './errors.js';
+
+const HOST = 'com.paper_translator.claude';
+export const NEED = 2; // 需要的连接程序版本，和 host.py 里的 VERSION 对应
+let port = null;
+let nextId = 1;
+const pending = new Map();
+
+function connect() {
+  if (port) return port;
+  port = chrome.runtime.connectNative(HOST);
+  port.onMessage.addListener((msg) => pending.get(msg.id)?.(msg));
+  port.onDisconnect.addListener(() => {
+    const reason = chrome.runtime.lastError?.message || '';
+    port = null;
+    const missing = /not found|forbidden/i.test(reason);
+    const error = missing
+      ? { code: 'no-host', message: T`还没有安装本机连接程序，请按设置页的说明运行一次 install.sh` }
+      : { code: 'host-exit', message: T`本机连接程序意外退出${reason ? `：${reason}` : ''}` };
+    for (const cb of [...pending.values()]) cb({ type: 'error', ...error });
+    pending.clear();
+  });
+  return port;
+}
+
+// 连接程序的提示是中文的；后半截是程序名、路径这类内容，只翻前半截
+const STARTS = ['这台电脑上没有找到 ', '找不到备份文件夹，云盘可能没有打开：', '调用本机程序失败：'];
+const translate = (text = '') => {
+  const start = STARTS.find((s) => text.startsWith(s));
+  return start ? T(`${start}{0}`, text.slice(start.length)) : T(text);
+};
+
+const FATAL = new Set(['no-host', 'no-claude', 'auth', 'limit', 'model']);
+
+function call(message, { onDelta, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const finish = (fn, value) => {
+      pending.delete(id);
+      signal?.removeEventListener('abort', abort);
+      fn(value);
+    };
+    const abort = () => {
+      port?.postMessage({ id, type: 'cancel' });
+      finish(reject, new DOMException(T`已取消`, 'AbortError'));
+    };
+    if (signal?.aborted) return reject(new DOMException(T`已取消`, 'AbortError'));
+    signal?.addEventListener('abort', abort);
+    pending.set(id, (msg) => {
+      if (msg.type === 'delta') onDelta?.(msg.text);
+      else if (msg.type === 'error') {
+        finish(reject, new LlmError(translate(msg.message), { code: msg.code, fatal: FATAL.has(msg.code), retryable: !FATAL.has(msg.code), retryAfter: msg.code === 'busy' ? 8 : 0 }));
+      } else finish(resolve, msg);
+    });
+    connect().postMessage({ ...message, id });
+  });
+}
+
+/** provider: 'claude' | 'codex' | 'agy' → { version, installed, loggedIn, plan, models: [{ id, name }] }；models 为真才去问有哪些模型，慢一点 */
+export const localStatus = (provider, models = false) => call({ type: 'status', provider, models });
+
+/** 在“终端”里打开官方的安装或登录命令，用户自己完成 */
+export const setupLocal = (provider, action) => call({ type: 'setup', provider, action });
+/** 运行官方的退出命令；会连同终端里的官方程序一起退出 */
+export const logoutLocal = (provider) => call({ type: 'logout', provider });
+
+/** 备份文件夹的读写，type 见 host.py 里的 cloud_*；结果里的 text 是读到的内容 */
+export async function cloudCall(type, args = {}) {
+  let text = '';
+  const res = await call({ type: `cloud-${type}`, ...args }, { onDelta: (t) => (text += t) });
+  return { ...res, text };
+}
+
+export async function streamLocal({ settings, system, user, onText, signal }) {
+  const { provider } = settings;
+  const model = { claude: settings.claudeModel, codex: settings.codexModel, agy: settings.agyModel }[provider];
+  const res = await call({ type: 'translate', provider, model, system, user }, { onDelta: onText, signal });
+  return { truncated: res.stopReason === 'max_tokens', usage: res.usage };
+}
