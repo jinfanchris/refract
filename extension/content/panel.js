@@ -8,6 +8,7 @@
     const pct = total ? Math.round((done / total) * 100) : 0;
     switch (job.state) {
       case 'running':
+        if (job.resting) return { text: T`已译 ${done}/${total}，往下看会接着译`, pct, action: 'all' };
         return { text: T`正在翻译 ${done}/${total}`, pct, action: 'pause' };
       case 'paused':
         return { text: job.untouched ? T`还没翻译` : job.archive ? T`存档里有 ${done}/${total} 段` : T`已暂停 ${done}/${total}`, pct, action: 'resume' };
@@ -21,7 +22,7 @@
         return { text: T`准备中`, pct: 0, action: null };
     }
   };
-  PT.actionLabel = (job, action) => ({ pause: T`暂停`, resume: job.untouched ? T`开始翻译` : job.archive ? T`翻译其余` : T`继续`, retry: T`重试`, redo: T`用 ${PT.modelName(job.config.provider, job.config.model)} 重译` })[action] || '';
+  PT.actionLabel = (job, action) => ({ pause: T`暂停`, all: T`译完全文`, resume: job.untouched ? T`开始翻译` : job.archive ? T`翻译其余` : T`继续`, retry: T`重试`, redo: T`用 ${PT.modelName(job.config.provider, job.config.model)} 重译` })[action] || '';
 
   /** 模型按钮：写现在选的模型；译文出自别的模型时在提示里说明 */
   PT.modelLabel = (job) => {

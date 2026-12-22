@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/images/hero-zh-CN.webp" alt="Refract：读英文论文，像读中文一样" width="100%">
+  <img src="extension/icons/128.png" alt="Refract 图标" width="96" height="96">
 </p>
+
+<h1 align="center">Refract</h1>
 
 <p align="center">
   <a href="https://github.com/z3roll/refract/releases/latest"><img src="https://img.shields.io/github/v/release/z3roll/refract?style=flat-square&color=3a6cff&label=release" alt="release"></a>
@@ -35,6 +37,9 @@
 - **引用点开就看。** 那篇讲了什么、这里为什么引用它，不用翻到最后找 [27]，也不用另开网页搜。
 - **作者点开就看。** 单位、引用数、h 指数、代表作，还有主页和 Google Scholar。
 - **自动找代码和数据集。** 论文公开了就标出来，点一下跳到原文里说到它的那句话。顺带标好 CCF、CORE 级别和发表的会议。
+- **省 token。** 看到哪译到哪，没看到的部分先不译；想要整篇，点一下“译完全文”。译过的不会再花第二次。
+- **云端同步。** 选一个云盘文件夹（iCloud、Google Drive、OneDrive、Dropbox），论文、译文、笔记和标签自动存进去，几台电脑读到的是同一个文献库。目前支持 macOS。
+- **数据随时带走。** 整个文献库一键导出成压缩包，一篇一个 Markdown 文件，不装插件也能看；换电脑时导入就回来。
 
 <img src="docs/images/numbers-zh-CN.webp" alt="58 KB 存下一篇 23 页论文的全部译文；三家套餐加 OpenAI 标准接口；17 个来源实测能译；8 种译文语言">
 
@@ -90,7 +95,7 @@
 <td width="50%" valign="top">
 <img src="docs/images/usage-zh-CN.webp" alt="用量分析：总数和每天的柱状图">
 <h3>花了多少，清清楚楚</h3>
-<p>按天、模型、用途和论文看 token。例如上面这篇 23 页的论文，用 Claude Sonnet 全文译完约 5.6 万 token。</p>
+<p>按天、模型、用途和论文看 token。例如上面这篇 23 页的论文，用 Claude Sonnet 打开后先译开头几页，约 1.1 万 token。</p>
 </td>
 </tr>
 </table>
@@ -105,10 +110,6 @@
 | **PDF** | arXiv、ACL Anthology、CVF（CVPR、ICCV）、NeurIPS、PMLR（ICML、AISTATS）、USENIX、JMLR、IJCAI、NDSS |
 | **出版社在线阅读页** | IEEE Xplore、ACM、Wiley 做过专门适配，需要你自己有访问权限 |
 | **电脑里的 PDF** | 用 Chrome 打开就能译 |
-
-**不在表里的也可以试。** Refract 不是只认几个网站：能在 Chrome 里打开的 PDF，或者有摘要和参考文献的论文网页，一般都能译。
-
-在 arXiv 这类**摘要页**上点图标，译的是摘要；要译全文，先打开 PDF 或 HTML 版。
 
 ## 快速开始
 
@@ -186,6 +187,7 @@ Chrome 只会自动更新从应用商店装的插件，Refract 现在还要自�
 | 你想 | 这样做 |
 | --- | --- |
 | 翻译一篇论文 | 在论文网页或 PDF 上点图标 |
+| 一次译完整篇 | 点工具栏上的“译完全文”，或在设置里改成打开就译完整篇 |
 | 切换原文和译文 | 再点一次图标，或点工具栏上的“译文 / 原文” |
 | 弄懂一句话 | 选中它 |
 | 了解一篇引用 | 鼠标停上去看简介，点一下看介绍和引用理由 |
@@ -205,11 +207,7 @@ Chrome 只会自动更新从应用商店装的插件，Refract 现在还要自�
 - **只在你点图标后处理当前页面。** 查作者、引用和会议级别时，会把论文的标题、编号或作者名发给 OpenAlex、Semantic Scholar、Crossref、arXiv、Wikidata 和 ORCID。
 - **不执行论文里的指令。** 模型只能输出文字，不能读写文件、运行命令或上网。
 
-## 现在还做不到
-
-- 扫描版 PDF 没有文字层，翻译不了。
-- 图片里的文字、伪代码和 PDF 表格保留原文。
-- 本机的三家套餐和自动备份目前只支持 macOS，其他系统请用 API。
+完整的说明见 [PRIVACY.md](PRIVACY.md#隐私说明)。
 
 ## 许可证和致谢
 

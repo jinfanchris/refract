@@ -10,15 +10,16 @@
   };
 
   const LIMITS = {
-    openai: { chars: 2600, count: 12 },
-    // 每次调用本机 Claude 都有一两秒启动时间，批次大一点更划算。
-    claude: { chars: 4500, count: 24 },
-    // Codex 要等整批写完才返回，批次小一点才能早些看到译文
-    codex: { chars: 3200, count: 16 },
-    // Antigravity 每次要带上一万多 token 的固定说明，批次大一点
-    agy: { chars: 8000, count: 40 },
+    // 每次请求都有固定开销（规则，加上本机程序自带的说明），批次大才省；first 是第一批，小一点能早些看到译文
+    openai: { first: 2600, chars: 6000, count: 40 },
+    claude: { first: 4000, chars: 9000, count: 60 },
+    // Codex 要等整批写完才返回
+    codex: { first: 3000, chars: 8000, count: 50 },
+    // Antigravity 每次自带一万多 token 的说明，次数越少越好
+    agy: { first: 8000, chars: 16000, count: 100 },
   };
   const MAX_ROUNDS = 3;
+  const AHEAD = 2.5; // “看到哪译到哪”时，提前译好当前位置前后这么多屏
 
   PT.Job = class {
     /**
@@ -42,6 +43,22 @@
     /** 译文里不是当前模型出的那些：[[来源, 模型名]] */
     get reused() {
       return [...this.used].map((u) => u.split('|')).filter(([p, m]) => p !== this.config.provider || m !== this.config.model);
+    }
+
+    /** 看得到的都译好了，剩下的等用户往下翻 */
+    get resting() {
+      return this.state === 'running' && !this.batches.size && this.queue?.length > 0;
+    }
+
+    /** 页面滚动后调用：需要的话接着译 */
+    nudge() {
+      if (this.resting) this.#pump();
+    }
+
+    /** 不等了，译完整篇 */
+    translateAll() {
+      this.whole = true;
+      this.#pump();
     }
 
     /** 从引用里加进文献库、一段都还没译过：先看原文，点“译文”才开始 */
@@ -82,20 +99,13 @@
       this.archive = false;
       for (const s of this.status.values()) if (!s.done) Object.assign(s, { round: 0, failed: false });
       this.#set('running');
-      this.#connect();
-      if (!this.looked) {
-        this.looked = true;
-        const todo = this.segments;
-        const { id, hits, used } = await new Promise((resolve) => {
-          this.onLookup = resolve;
-          this.port.postMessage({ type: 'lookup', texts: todo.map((s) => s.text), paper: this.paper, abstract: this.context.abstract, signals: this.signals, mode: this.mode });
-        });
-        this.paperId = id;
-        used.forEach((u) => this.used.add(u));
-        hits.forEach((text, i) => text && this.#accept(todo[i].id, text, true));
+      const first = !this.looked;
+      this.looked = true;
+      await this.#open(first);
+      if (this.state !== 'running') return;
+      if (first) {
         this.onSaved?.();
-        if (this.state !== 'running') return;
-        if (this.mode === 'library' && this.counts.done < todo.length) {
+        if (this.mode === 'library' && this.counts.done < this.segments.length) {
           this.archive = true;
           this.waited = !this.counts.done;
           return this.#set('paused');
@@ -118,13 +128,30 @@
       this.#disconnect();
     }
 
+    /** 连上后台，告诉它在译哪篇、取回存下的译文。断开后重连也要再说一遍，后台才知道译文该记到谁名下 */
+    #open(again) {
+      if (this.port && !again) return this.opening;
+      this.#connect();
+      this.opening = new Promise((resolve) => {
+        this.onLookup = ({ id, hits, used }) => {
+          this.paperId = id;
+          used.forEach((u) => this.used.add(u));
+          hits.forEach((text, i) => text && this.#accept(this.segments[i].id, text, true));
+          resolve();
+        };
+        this.port.postMessage({ type: 'lookup', texts: this.segments.map((s) => s.text), paper: this.paper, abstract: this.context.abstract, signals: this.signals, mode: this.mode });
+      });
+      return this.opening;
+    }
+
     #connect() {
       if (this.port) return;
       this.port = chrome.runtime.connect({ name: 'pt-translate' });
       this.port.onMessage.addListener((m) => this.#onMessage(m));
       this.port.onDisconnect.addListener(() => {
+        const idle = this.resting; // 停着等用户往下看时断了没关系，要用时再连
         this.#disconnect();
-        if (this.state === 'running') this.#set('error', { message: T`插件后台被中断，点“重试”继续` });
+        if (this.state === 'running' && !idle) this.#set('error', { message: T`插件后台被中断，点“重试”继续` });
       });
       // 定时发消息，避免后台在等模型返回时被 Chrome 休眠。
       this.pinger = setInterval(() => this.port?.postMessage({ type: 'ping' }), 20000);
@@ -132,6 +159,7 @@
 
     #disconnect() {
       clearInterval(this.pinger);
+      clearTimeout(this.idler);
       try {
         this.port?.disconnect();
       } catch {
@@ -142,12 +170,12 @@
     }
 
     #makeBatches(segments) {
-      const { chars, count } = LIMITS[this.config.provider] || LIMITS.openai;
+      const { first, chars, count } = LIMITS[this.config.provider] || LIMITS.openai;
       const out = [];
       let cur = [];
       let size = 0;
       for (const s of segments) {
-        if (cur.length && (size + s.text.length > chars || cur.length >= count)) {
+        if (cur.length && (size + s.text.length > (out.length ? chars : first) || cur.length >= count)) {
           out.push(cur);
           cur = [];
           size = 0;
@@ -166,11 +194,21 @@
         if (this.rank) {
           const score = this.queue.map((b) => Math.min(...b.map(this.rank)));
           best = score.indexOf(Math.min(...score));
+          if (this.config.range === 'seen' && !this.whole && score[best] > AHEAD * innerHeight) break;
         }
+        if (!this.port) return void this.#open().then(() => this.#pump());
+        clearTimeout(this.idler);
         const [segs] = this.queue.splice(best, 1);
         const batch = ++this.batchId;
         this.batches.set(batch, segs);
         this.port.postMessage({ type: 'batch', batch, segments: segs.map(({ id, text }) => ({ id, text })), context: this.context });
+        this.rested = false;
+      }
+      if (this.resting && !this.rested) {
+        this.rested = true;
+        this.#notify();
+        setTimeout(() => this.onSaved?.(), 2000); // 后台隔一会儿才统一登记
+        this.idler = setTimeout(() => this.resting && this.#disconnect(), 30000); // 停着不看就放后台去休息
       }
       if (!this.batches.size && this.queue && !this.queue.length) {
         this.port.postMessage({ type: 'finish', failed: this.counts.failed });

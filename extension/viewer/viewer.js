@@ -416,7 +416,12 @@ function currentPage() {
   for (const p of pages) if (p.el.offsetTop <= mid) index = p.index;
   return index;
 }
+let nudging;
 main.addEventListener('scroll', () => {
+  nudging ??= setTimeout(() => {
+    nudging = null;
+    job?.nudge();
+  }, 250);
   if (document.activeElement !== $('page')) $('page').value = currentPage() + 1;
 }, { passive: true });
 $('page').addEventListener('change', () => {
@@ -823,6 +828,7 @@ function showState() {
   $('action').textContent = PT.actionLabel(job, d.action);
   $('action').onclick = () => {
     if (d.action === 'pause') job.pause();
+    else if (d.action === 'all') job.translateAll();
     else if (d.action === 'redo') redo();
     else if (job.untouched) chooseView(true);
     else job.start();

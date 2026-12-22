@@ -11,6 +11,7 @@ export const DEFAULTS = {
   lang: '简体中文',
   ui: 'auto',              // 界面语言：'auto' 跟随 Chrome | 'zh-CN' | 'zh-TW' | 'en'
   concurrency: 4,
+  range: 'seen',           // 翻译范围：'seen' 看到哪译到哪 | 'all' 打开就译整篇
   pdfFont: 'serif',
   explain: 'on',           // 划词解释：'on' | 'off'
   library: 'open',         // 左侧文献库：'open' | 'closed'

@@ -411,6 +411,13 @@
     document.addEventListener('mousedown', (e) => e.target !== library?.host && clearSpot(), { signal: side.abort.signal });
     layout();
     addEventListener('resize', () => layout(), { signal: side.abort.signal });
+    let nudging;
+    addEventListener('scroll', () => {
+      nudging ??= setTimeout(() => {
+        nudging = null;
+        job?.nudge();
+      }, 250);
+    }, { capture: true, passive: true, signal: side.abort.signal });
     side.bindCites(document, (t) => {
       const node = t.closest?.('a[data-pt-ref]');
       return node && { node, refs: node.dataset.ptRef.split(' ').map((i) => refs[i]), passage: () => contextOf(node).passage };
@@ -466,6 +473,7 @@
     onView: (on) => chooseView(on),
     onAction: (a) => {
       if (a === 'pause') job.pause();
+      else if (a === 'all') job.translateAll();
       else if (a === 'redo') redo();
       else if (job.untouched) chooseView(true);
       else job.start();
@@ -595,7 +603,7 @@
       onState: (j) => {
         panel.update(j);
         if (j.untouched && viewTranslated) setView(false);
-        markPending(j.state === 'running');
+        markPending(j.state === 'running' && !j.resting);
       },
       onSaved: () => {
         side.paper.paper = job.paperId;

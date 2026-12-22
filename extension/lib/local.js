@@ -83,9 +83,20 @@ export async function cloudCall(type, args = {}) {
   return { ...res, text };
 }
 
+const LIGHT = 'gemini-helium-low';
+let noLight = false;
+
 export async function streamLocal({ settings, system, user, onText, signal }) {
   const { provider } = settings;
   const model = { claude: settings.claudeModel, codex: settings.codexModel, agy: settings.agyModel }[provider];
-  const res = await call({ type: 'translate', provider, model, system, user }, { onDelta: onText, signal });
+  const ask = (m) => call({ type: 'translate', provider, model: m, system, user }, { onDelta: onText, signal });
+  // 没选过 Antigravity 模型就用低思考强度的：翻译不需要多想，输出只有默认的五分之一，也快得多
+  const res = provider === 'agy' && !model && !noLight
+    ? await ask(LIGHT).catch((e) => {
+      if (!/invalid model|not recognized/i.test(e.message)) throw e;
+      noLight = true; // 这个账号没有它，用 Antigravity 自己的默认
+      return ask('');
+    })
+    : await ask(model);
   return { truncated: res.stopReason === 'max_tokens', usage: res.usage };
 }

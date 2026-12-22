@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/images/hero-en.webp" alt="Refract: read any paper in your own language" width="100%">
+  <img src="extension/icons/128.png" alt="Refract icon" width="96" height="96">
 </p>
+
+<h1 align="center">Refract</h1>
 
 <p align="center">
   <a href="https://github.com/z3roll/refract/releases/latest"><img src="https://img.shields.io/github/v/release/z3roll/refract?style=flat-square&color=3a6cff&label=release" alt="release"></a>
@@ -35,6 +37,9 @@
 - **Click a citation.** See what that paper is about and why it's cited right here, without scrolling to [27] or opening a search tab.
 - **Click an author.** Affiliation, citations, h-index, top papers, homepage and Google Scholar.
 - **Finds code and data for you.** Papers with public code or datasets are labelled, and one click takes you to the sentence that says so. Venue, CCF and CORE ranks come along too.
+- **Easy on tokens.** Refract translates as you read and leaves the rest until you get there. Want it all? Click “Translate all”. Nothing is ever translated twice.
+- **Cloud sync.** Pick a cloud folder (iCloud, Google Drive, OneDrive or Dropbox) and your papers, translations, notes and labels are saved there automatically, so every computer sees the same library. macOS for now.
+- **Your data stays yours.** Export the whole library as a zip with one Markdown file per paper, readable without the extension, and import it on another computer.
 
 <img src="docs/images/numbers-en.webp" alt="58 KB for a fully translated 23-page paper; three plans plus any OpenAI-compatible API; 17 tested sources; 8 target languages">
 
@@ -90,7 +95,7 @@
 <td width="50%" valign="top">
 <img src="docs/images/usage-en.webp" alt="Usage page with totals and a daily chart">
 <h3>Know what it costs</h3>
-<p>Tokens by day, model, purpose and paper. The 23-page paper above took about 56,000 tokens in full with Claude Sonnet.</p>
+<p>Tokens by day, model, purpose and paper. Opening the 23-page paper above and translating its first pages took about 11,000 tokens with Claude Sonnet.</p>
 </td>
 </tr>
 </table>
@@ -105,10 +110,6 @@ These 17 sources were tested with real papers in December 2026:
 | **PDF** | arXiv, ACL Anthology, CVF (CVPR, ICCV), NeurIPS, PMLR (ICML, AISTATS), USENIX, JMLR, IJCAI, NDSS |
 | **Publishers' online readers** | IEEE Xplore, ACM and Wiley have dedicated support; you need your own access |
 | **PDFs on your computer** | Open them in Chrome |
-
-**Not listed? Try it anyway.** Refract isn't limited to a list of sites. Most PDFs that open in Chrome, and most paper pages with an abstract and references, will work.
-
-On an **abstract page** such as arXiv's, the icon translates just the abstract. Open the PDF or HTML version for the full paper.
 
 ## Quick start
 
@@ -186,6 +187,7 @@ Don't remove the extension first: removing it deletes the local library.
 | To | Do this |
 | --- | --- |
 | Translate a paper | Click the icon on a paper's web page or PDF |
+| Translate the whole paper at once | Click “Translate all” in the toolbar, or change the setting |
 | Switch between original and translation | Click the icon again, or use the toolbar switch |
 | Understand a sentence | Select it |
 | Check a citation | Hover for a summary, click for an introduction and the reason it's cited |
@@ -205,11 +207,7 @@ A [detailed guide](docs/guide.md) is available in Chinese.
 - **It works on a page only after you click.** To look up authors, citations and venues, titles, identifiers or author names are sent to OpenAlex, Semantic Scholar, Crossref, arXiv, Wikidata and ORCID.
 - **It doesn't follow instructions hidden in papers.** The model can only return text. It can't read files, run commands or browse.
 
-## Not yet
-
-- Scanned PDFs without a text layer can't be translated.
-- Text inside images, pseudocode and PDF tables stays in the original language.
-- The three local plans and automatic backup are macOS only. On other systems, use an API.
+See [PRIVACY.md](PRIVACY.md) for the full policy.
 
 ## License and thanks
 

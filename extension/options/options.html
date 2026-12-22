@@ -61,7 +61,7 @@
             <option value="opus">Opus（质量最好，较慢，最耗额度）</option>
           </select>
           <select id="codexModel" data-for="codex"><option value="">Codex 的默认模型</option></select>
-          <select id="agyModel" data-for="agy"><option value="">Antigravity 的默认模型</option></select>
+          <select id="agyModel" data-for="agy"><option value="">推荐：Gemini Helium (Low)，最省 token</option></select>
           <small>译过的论文会继续用存下的译文。想换新模型，打开论文后点“用新模型重译”。</small>
         </label>
         <p class="notice" data-for="codex">用量计入 ChatGPT 套餐的 Codex 额度。译文要等一批全部写完才出现，所以比 Claude 晚一点看到第一段。</p>
@@ -110,6 +110,10 @@
       <label class="field"><span>划词解释</span>
         <input type="checkbox" class="switch" id="explain">
         <small>选中词语或句子，在右侧结合上下文解释。每个新问题用一次模型。</small>
+      </label>
+      <label class="field"><span>翻译范围</span>
+        <select id="range"><option value="seen">看到哪译到哪（省 token）</option><option value="all">打开就译完整篇</option></select>
+        <small>没看到的部分先不译，往下翻会接着译。工具栏上随时可以点“译完全文”。</small>
       </label>
       <label class="field"><span>同时翻译几批</span>
         <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option><option>12</option></select>

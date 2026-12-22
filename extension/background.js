@@ -128,17 +128,33 @@ async function run(tab, force = false) {
   if (!pdfs.length && !(probe?.paper || known || (probe && force))) return openKb(probe && tab);
   if (!isConfigured(await getSettings())) return openOptions(tab);
   if (pdfs.length) return openPdf(tab.id, pdfs);
+  if (probe.full && !force) return openFullText(tab.id, url.split('#')[0], probe);
   await startOnPage(tab.id);
 }
 
 // pdfs 里第一个是这篇论文的固定地址，后面的是备用的下载地址
-async function openPdf(tabId, pdfs) {
+/** 摘要页：直接译全文。以前译过网页版或 PDF 的，回到那一版，译文用存下的，不再花 token */
+async function openFullText(tabId, page, { full, title, doi }) {
+  const paper = await library.savedPaper({ url: /^https?:\/\/([\w-]+\.)?arxiv\.org\//.test(page) ? page : full[0], title, doi });
+  const { pdf, html } = paper?.formats || {};
+  const share = (f) => (f?.total ? f.done / f.total : 0);
+  if (html && html.url !== page && !/\/abs\//.test(html.url) && share(html) > share(pdf)) {
+    await chrome.scripting.executeScript({ target: { tabId }, func: () => (globalThis.__ptLeaving = true) });
+    await chrome.tabs.update(tabId, { url: html.url });
+    return startWhenReady(tabId, '');
+  }
+  if (share(pdf)) return chrome.tabs.update(tabId, { url: viewerUrl(pdf.url) });
+  await openPdf(tabId, full, () => startOnPage(tabId)); // 取不到 PDF（没有订阅等）就译这一页
+}
+
+async function openPdf(tabId, pdfs, orElse) {
   const [url] = pdfs;
   if (/^https?:/.test(url) && !/^https?:\/\/([\w-]+\.)?arxiv\.org\//.test(url) && !(await reachable(url))) {
     chrome.action.setBadgeText({ tabId, text: '…' }).catch(() => {});
     const file = await fetchInTab(tabId, pdfs);
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     if (file) await saveFile(url, file);
+    else if (orElse) return orElse();
     else if (pdfs.length > 1) return tellPage(tabId, T`没能取到这篇论文的 PDF。请先确认你在这个网站能下载它（可能要登录，或者通过学校的网络访问），再点一次插件图标。`);
   }
   await chrome.tabs.update(tabId, { url: viewerUrl(url) });
@@ -187,7 +203,28 @@ async function probePage(tabId) {
             pdfs = [u.href, src];
           }
         }
-        return { pdfs, type: document.contentType, active: Boolean(globalThis.__paperTranslator), leaving: Boolean(globalThis.__ptLeaving), paper };
+        // 摘要页：页面上没有正文，但说了 PDF 在哪
+        const meta = (name) => document.querySelector(`meta[name="${name}" i]`)?.content?.trim() || '';
+        let full = null;
+        if (paper && !pdfs.length) {
+          let body = 0;
+          for (const el of document.querySelectorAll('p, div, [role="paragraph"]')) {
+            const n = el.textContent.length;
+            // 供复制的 BibTeX、EndNote 引用格式不算正文
+            if (n >= 300 && !/^\s*(@\w+\s*\{|%0 |TY {2}-)/.test(el.textContent) && !el.closest('li, footer, nav, aside') && !el.querySelector('p, div, ul, ol, table, section, script, style')) body += n;
+          }
+          const here = location.pathname.match(/^(.*\/doi\/)(?:abs\/)?(10\.\d{4,9}\/.+)$/);
+          const link = meta('citation_pdf_url');
+          if (body < 6000 && link) {
+            const u = new URL(link, location.href);
+            if (u.host === location.host) u.protocol = location.protocol; // 有的网站这里还写着 http
+            full = [u.href];
+          } else if (body < 6000 && here && [...document.links].some((a) => /\/doi\/(e?pdf|pdfdirect|reader)\//.test(a.pathname) && a.pathname.endsWith(here[2]))) {
+            const at = `${location.origin}${here[1]}`;
+            full = [`${at}pdf/${here[2]}`, `${at}pdf/${here[2]}?download=true`, `${at}pdfdirect/${here[2]}?download=true`];
+          }
+        }
+        return { pdfs, full, title: meta('citation_title'), doi: meta('citation_doi').replace(/^(doi:|https?:\/\/(dx\.)?doi\.org\/)/i, ''), type: document.contentType, active: Boolean(globalThis.__paperTranslator), leaving: Boolean(globalThis.__ptLeaving), paper };
       },
     });
     return r?.result;
@@ -223,7 +260,7 @@ async function openFromLibrary({ id, format, spot, newTab }, sender) {
   if (kind === 'html') startWhenReady(tab.id); // 论文主页（page）只打开，由用户在那里点图标
 }
 
-async function startWhenReady(tabId) {
+async function startWhenReady(tabId, mode = 'library') {
   for (let i = 0; i < 200; i++) {
     await new Promise((r) => setTimeout(r, 400));
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -232,7 +269,7 @@ async function startWhenReady(tabId) {
     const probe = await probePage(tabId);
     if (!probe) return; // 打不开的网址
     if (probe.leaving) continue;
-    if (!probe.active) await startOnPage(tabId, 'library');
+    if (!probe.active) await startOnPage(tabId, mode);
     return;
   }
 }
@@ -308,7 +345,8 @@ async function runBatch({ segments, context }, paper, signal, emit) {
   const left = new Map(segments.map((s) => [s.id, s]));
 
   for (let attempt = 1; ; attempt++) {
-    const parser = new SegmentParser((id, text) => {
+    const batch = [...left.values()];
+    const parser = new SegmentParser(batch, (id, text) => {
       const seg = left.get(id);
       if (!seg || !text) return;
       left.delete(id);
@@ -316,8 +354,9 @@ async function runBatch({ segments, context }, paper, signal, emit) {
     });
     try {
       const { truncated } = await streamWithin(BATCH_TIMEOUT, {
-        settings, system, user: userPrompt([...left.values()]), signal, tag: { kind: 'translate', paper }, onText: (t) => parser.push(t),
+        settings, system, user: userPrompt(batch), signal, tag: { kind: 'translate', paper }, onText: (t) => parser.push(t),
       });
+      parser.end(!truncated);
       return { truncated };
     } catch (e) {
       if (e.name === 'AbortError' || !e.retryable || attempt >= MAX_TRIES) throw e;
@@ -466,7 +505,10 @@ async function explain(p, settings, signal, onText) {
   const key = await keyFor(`explain${ASK_VERSION}|${settings.lang}`, question.user);
   const hit = await read(key);
   if (hit) return hit;
-  const text = await ask(question, { kind: 'explain', paper: p.paper }, settings, signal, onText);
+  // 缓存按完整的问题认，以前问过的还能用；真正发出去的只带用得上的部分
+  const inTranslation = p.translation && !p.passage?.includes(p.selection);
+  const brief = ASK.explain({ ...p, abstract: (p.abstract || '').slice(0, 500), before: (p.before || '').slice(-300), after: (p.after || '').slice(0, 300), translation: inTranslation ? p.translation : '' }, settings.lang);
+  const text = await ask(brief, { kind: 'explain', paper: p.paper }, settings, signal, onText);
   await remember(p.paper, key, text);
   return text;
 }
@@ -747,7 +789,7 @@ async function modelList(check) {
     }));
     await chrome.storage.session.set({ localModels: known });
   }
-  const own = (p) => [{ id: 'default', name: T`默认模型` }, ...(known[p]?.models || [])];
+  const own = (p) => [{ id: 'default', name: p === 'agy' ? T`推荐（最省 token）` : T`默认模型` }, ...(known[p]?.models || [])];
   const withChosen = (list, id) => (list.some((m) => m.id === id) ? list : [...list, { id, name: id }]);
   const chosen = { claude: s.claudeModel, codex: s.codexModel || 'default', agy: s.agyModel || 'default' };
   return {
@@ -779,7 +821,7 @@ const api = {
     const s = await getSettings();
     // Codex 和 Antigravity 并发高了会被限流，条款也不鼓励大量并发
     const concurrency = ['codex', 'agy'].includes(s.provider) ? Math.min(2, s.concurrency) : s.concurrency;
-    return { concurrency, provider: s.provider, model: activeModel(s), lang: s.lang, pdfFont: s.pdfFont, explain: s.explain === 'on', library: s.library === 'open', libraryWidth: s.libraryWidth, build: globalThis.PT_BUILD, stale: await isStale() };
+    return { concurrency, range: s.range, provider: s.provider, model: activeModel(s), lang: s.lang, pdfFont: s.pdfFont, explain: s.explain === 'on', library: s.library === 'open', libraryWidth: s.libraryWidth, build: globalThis.PT_BUILD, stale: await isStale() };
   },
   openOptions: ({ section }, sender) => openOptions(sender.tab, section),
   clearSpend: () => spend.clearSpend(),
@@ -945,14 +987,16 @@ const api = {
     if (!isConfigured(settings)) throw new LlmError(T`先选好模型再测试`);
     const out = [];
     const t0 = Date.now();
-    const parser = new SegmentParser((id, text) => out.push(text));
+    const sample = [{ id: 1, text: 'Tail latency dominates the performance of synchronous pretraining jobs.' }];
+    const parser = new SegmentParser(sample, (id, text) => out.push(text));
     await metered({
       settings,
       tag: { kind: 'test' },
       system: systemPrompt({ lang: settings.lang }),
-      user: userPrompt([{ id: 1, text: 'Tail latency dominates the performance of synchronous pretraining jobs.' }]),
+      user: userPrompt(sample),
       onText: (t) => parser.push(t),
     });
+    parser.end(true);
     if (!out.length) throw new LlmError(T`模型有回应，但没有按约定的格式输出译文，换一个模型试试`);
     return { text: out[0], ms: Date.now() - t0 };
   },
