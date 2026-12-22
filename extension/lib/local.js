@@ -3,7 +3,7 @@
 import { LlmError } from './errors.js';
 
 const HOST = 'com.paper_translator.claude';
-export const NEED = 2; // 需要的连接程序版本，和 host.py 里的 VERSION 对应
+export const NEED = 5; // 需要的连接程序版本，和 host.py 里的 VERSION 对应
 let port = null;
 let nextId = 1;
 const pending = new Map();
@@ -17,12 +17,20 @@ function connect() {
     port = null;
     const missing = /not found|forbidden/i.test(reason);
     const error = missing
-      ? { code: 'no-host', message: T`还没有安装本机连接程序，请按设置页的说明运行一次 install.sh` }
+      ? { code: 'no-host', message: T`还没有安装本机连接程序，请按设置页的说明装一次` }
       : { code: 'host-exit', message: T`本机连接程序意外退出${reason ? `：${reason}` : ''}` };
     for (const cb of [...pending.values()]) cb({ type: 'error', ...error });
     pending.clear();
   });
   return port;
+}
+
+/** 连接程序更新过以后，浏览器里跑着的还是旧的那个：没有事在做就断开，下次用到时会启动新的 */
+export function restartHost() {
+  if (!port || pending.size) return;
+  const old = port;
+  port = null;
+  old.disconnect();
 }
 
 // 连接程序的提示是中文的；后半截是程序名、路径这类内容，只翻前半截
@@ -63,6 +71,8 @@ export const localStatus = (provider, models = false) => call({ type: 'status', 
 
 /** 在“终端”里打开官方的安装或登录命令，用户自己完成 */
 export const setupLocal = (provider, action) => call({ type: 'setup', provider, action });
+/** 运行官方的登录命令，等到登录完。onUrl 收到官方登录页的网址，浏览器没弹出来时用 */
+export const loginLocal = (provider, onUrl) => call({ type: 'login', provider }, { onDelta: onUrl });
 /** 运行官方的退出命令；会连同终端里的官方程序一起退出 */
 export const logoutLocal = (provider) => call({ type: 'logout', provider });
 

@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | [PDF.js](https://github.com/mozilla/pdf.js) | `extension/vendor/pdfjs/` | Apache-2.0，见 [LICENSE](extension/vendor/pdfjs/LICENSE) |
 | PDF.js 附带的字体、色彩配置和解码库 | `extension/vendor/pdfjs/standard_fonts/`、`iccs/`、`wasm/` | 见各文件夹里的 LICENSE 文件 |
+| [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | 不在仓库里；电脑上没有 Python 时由安装脚本下载 | Python 用 PSF-2.0，其余组件见该项目 |
 | CCF 级别数据，取自 [CCFrank4dblp](https://github.com/WenyanLiu/CCFrank4dblp) | `extension/lib/venues.js` | MIT，全文见下 |
 | [ICORE2026](https://portal.core.edu.au/conf-ranks/) 会议级别；少数会议参考 [ccfddl](https://ccfddl.com/) | `extension/lib/venues.js` | 公开发布的评级结果 |
 | 截图中的论文：Jiawei Zhao 等，[GaLore: Memory-Efficient LLM Training by Gradient Low-Rank Projection](https://arxiv.org/abs/2403.03507) | `docs/images/` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)；截图里的中文是机器翻译，不是作者的原文 |

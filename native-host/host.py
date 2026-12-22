@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 
-VERSION = 4  # 和 extension/lib/local.js 里的 NEED 对应；改了这里的功能就一起加一
+VERSION = 5  # 和 extension/lib/local.js 里的 NEED 对应；改了这里的功能就一起加一
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude-path.txt")
 out_lock = threading.Lock()
@@ -353,6 +353,42 @@ def setup(mid, workdir, msg):
     send({"id": mid, "type": "done"})
 
 
+LOGIN = {"claude": ["auth", "login"], "codex": ["login"], "agy": ["login"]}
+SIGN_IN = re.compile(r"https://(?:claude\.ai|claude\.com|auth\.openai\.com|accounts\.google\.com)/[^\s\x1b]+")
+logins = {}
+
+
+def login(mid, workdir, msg):
+    """运行官方的登录命令，它自己打开浏览器里的官方登录页并等着。不经过终端：终端启动时可能先问别的，把命令的开头吃掉。
+    官方登录页的网址也报回去，浏览器没弹出来时可以手动点开。登录成不成，最后问官方命令"""
+    provider = msg["provider"]
+    path = locate(mid, provider)
+    if not path:
+        return
+    proc = subprocess.Popen([path] + LOGIN[provider], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(), cwd=workdir)
+    with procs_lock:
+        before, logins[provider] = logins.get(provider), proc
+        procs[mid] = proc
+    if before and before.poll() is None:
+        before.terminate()  # 又点了一次：只留新的这个
+    timer = threading.Timer(300, proc.terminate)
+    timer.start()
+    told = False
+    for line in proc.stdout:
+        url = SIGN_IN.search(line.decode("utf-8", "replace"))
+        if url and not told:
+            told = True
+            send({"id": mid, "type": "delta", "text": url.group(0)})
+    proc.wait()
+    timer.cancel()
+    with procs_lock:
+        procs.pop(mid, None)
+        replaced = logins.get(provider) is not proc
+    if not replaced and not signed_in(provider, path, workdir)[0]:
+        raise RuntimeError("登录没有完成，可以再试一次")
+    send({"id": mid, "type": "done"})
+
+
 LOGOUT = {"claude": ["auth", "logout"], "codex": ["logout"], "agy": ["logout"]}
 
 
@@ -542,7 +578,7 @@ def guarded(fn, mid, *args):
 
 
 HANDLERS = {
-    "status": status, "translate": translate, "setup": setup, "logout": logout, "cloud-places": cloud_places, "cloud-pick": cloud_pick,
+    "status": status, "translate": translate, "setup": setup, "login": login, "logout": logout, "cloud-places": cloud_places, "cloud-pick": cloud_pick,
     "cloud-scan": cloud_scan, "cloud-read": cloud_read, "cloud-write": cloud_write, "cloud-trash": cloud_trash, "cloud-reveal": cloud_reveal, "cloud-read-deleted": cloud_read_deleted, "cloud-purge": cloud_purge,
 }
 

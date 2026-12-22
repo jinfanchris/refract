@@ -88,6 +88,11 @@ summary { cursor: pointer; color: var(--dim); margin-bottom: 10px; }
 .steps .todo { display: none; padding-top: 8px; }
 .steps li.now .todo { display: block; }
 .steps .todo p { margin: 0 0 10px; }
+.steps .todo .after { margin: 10px 0 0; color: var(--dim); font-size: 13px; }
+.steps .todo .after:empty { display: none; }
+.steps .todo .link { margin-left: 10px; }
+.steps .todo pre { margin-bottom: 12px; }
+.steps .todo #install-doc { margin-left: 8px; }
 .or { color: var(--dim); font-size: 13px; }
 a { color: var(--link); }
 @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); padding-top: 24px; } nav { position: static; flex-direction: row; flex-wrap: wrap; margin-bottom: 20px; } nav h1 { width: 100%; margin-bottom: 8px; } }
@@ -165,6 +170,7 @@ a { color: var(--link); }
 .legend li { display: flex; align-items: center; gap: 9px; padding: 5px 0; }
 .legend span { flex: 1; }
 .legend small { width: 34px; text-align: right; }
+#spend .about { margin: 10px 0 0; color: var(--dim); font-size: 12px; line-height: 1.6; }
 .kinds { padding-top: 10px !important; }
 .kinds li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 5px 0; }
 .track { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--code); }

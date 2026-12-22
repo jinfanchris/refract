@@ -24,9 +24,9 @@ Chrome 每次启动都会从这个文件夹读取插件，所以不要移动或�
 
 在设置页选一个来源，按页面上的三步做，每完成一步会自动进到下一步（仅 macOS）：
 
-1. **装连接程序**：在访达里双击这个文件夹里的 `安装连接程序.command`。如果提示无法打开，右键点它再选“打开”。也可以在终端运行 `./native-host/install.sh`。不需要 sudo。更新插件后，设置页提示“连接程序要更新”时再装一次。
+1. **装连接程序**：打开“终端”，粘贴设置页上的那行命令，按回车。在哪个文件夹都行，不需要管理员密码；没有 Python 时会自动下载一份独立的，只放在连接程序自己的文件夹里。连不上 GitHub 时，可以在访达里双击插件文件夹里的 `安装连接程序.command`，如果提示无法打开，在终端里输入 `bash `，把 `native-host/install.sh` 拖进去再回车。更新插件后，设置页提示“连接程序要更新”时再装一次。
 2. **安装官方程序**：电脑上没有时，点“打开终端安装”，会运行官方的安装命令。已经有的会跳过。
-3. **登录你自己的账号**：点“打开终端登录”，会运行官方的登录命令，再跳到浏览器里的官方登录页。
+3. **登录你自己的账号**：点“打开登录页”，会运行官方的登录命令，由它在浏览器里打开官方登录页，登录好后设置页自动更新。也可以点“改用终端登录”。
 
 登录后旁边有“退出登录”，运行的是官方的退出命令，所以终端里的官方程序也会一起退出。
 
@@ -47,7 +47,7 @@ Google 的[附加条款](https://antigravity.google/terms)允许在本机运行�
 卸载连接程序：
 
 ```bash
-./native-host/install.sh --uninstall
+ curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
 ### OpenAI 兼容接口：用自己的 API key
@@ -207,6 +207,7 @@ extension/            插件本体
   lib/                提示词、模型接口、占位符校验、参考文献解析、论文和作者信息查询、缓存和论文索引；cloud.js 是备份，files.js 取出版社的 PDF，venue.js 和 venues.js 是会议级别，signals.js 找代码和数据集，i18n.js 和 words-*.js 是界面语言
   theme.css           配色，和 content/ui.js 里的一致
   vendor/pdfjs/       PDF.js（Apache-2.0）
+scripts/release.py    生成发布用的压缩包和一行命令用的 install.sh
 native-host/          本机连接程序（三家命令行、云盘备份）、安装脚本，setup.command 是设置页打开终端时运行的脚本
 安装连接程序.command  双击安装连接程序
 ```

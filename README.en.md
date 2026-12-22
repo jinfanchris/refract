@@ -74,7 +74,7 @@ Use your Claude, ChatGPT or Antigravity plan without an API key, or connect Deep
 
 ## Quick start
 
-**1. Download** `refract-1.0.0.zip` from [Releases](https://github.com/z3roll/refract/releases/latest), unzip it, and keep the folder somewhere it won't move.
+**1. Download** the latest `refract-….zip` from [Releases](https://github.com/z3roll/refract/releases/latest), unzip it, and keep the folder somewhere it won't move.
 
 **2. Load it in Chrome.** Open `chrome://extensions`, turn on Developer mode, click "Load unpacked" and choose the `extension` folder.
 
@@ -94,18 +94,22 @@ Then open a paper and click the Refract icon. [This one](https://arxiv.org/abs/2
 
 <br>
 
-Extensions can't run local programs, so a small connector is needed. Automatic backup uses it too. Install it once per computer: in Terminal, go to the unzipped folder and run:
+Extensions can't run local programs, so a small connector is needed. Automatic backup uses it too. Install it once per computer.
+
+Open Terminal, paste this line and press Return:
 
 ```bash
-bash native-host/install.sh
+ curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash
 ```
 
-It doesn't need admin rights, and it runs only while Chrome is using it. It does need Python 3.8 or later (run `xcode-select --install` if you don't have it). The settings page then walks you through installing and signing in to the official program. You sign in on the official page; Refract never reads or stores your credentials.
+It works from any folder, needs no admin password and has nothing to install first. The settings page notices it by itself, then walks you through installing and signing in to the official program. You sign in on the official page; Refract never reads or stores your credentials.
+
+It writes only to your own user folder and runs only while Chrome is using it. You can read [the install script](native-host/install.sh) first.
 
 To uninstall:
 
 ```bash
-bash native-host/install.sh --uninstall
+ curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
 </details>

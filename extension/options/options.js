@@ -49,6 +49,7 @@ function render() {
 for (const r of document.querySelectorAll('[name=provider]')) {
   r.addEventListener('change', async () => {
     keepLogin();
+    say($('login-msg'), '', 'after');
     await save({ provider: r.value });
     render();
     say($('test-msg'), '');
@@ -111,6 +112,25 @@ const APPS = {
   codex: { name: T`ChatGPT 的 Codex`, install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', doc: 'https://learn.chatgpt.com/docs/codex/cli' },
   agy: { name: T`Antigravity 命令行`, install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', doc: 'https://antigravity.google/docs/cli/' },
 };
+// 开头多一个空格：终端刚打开时如果正在问别的（例如 oh-my-zsh 要不要更新），被吃掉的只是空格，命令还是完整的
+const HOST_INSTALL = 'curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash';
+// 只在斜杠后面折行；复制出来仍是完整的一行
+$('host-cmd').append(...HOST_INSTALL.split(/(?<=[^/:]\/)/).flatMap((x) => [x, document.createElement('wbr')]));
+const mac = /mac/i.test(navigator.userAgentData?.platform || navigator.platform);
+document.querySelector('#step-host .mac').hidden = !mac;
+document.querySelector('#step-host .other').hidden = mac;
+for (const [id, command] of [['copy-host', () => HOST_INSTALL], ['copy-install', () => APPS[settings.provider].install]]) {
+  const label = $(id).textContent;
+  let timer;
+  $(id).onclick = async () => {
+    const done = await navigator.clipboard.writeText(` ${command()}`).then(() => true, () => false);
+    if (!done) getSelection().selectAllChildren($(id === 'copy-host' ? 'host-cmd' : 'install-cmd'));
+    $(id).textContent = done ? T`已复制，去终端粘贴` : T`已选中，按 ⌘C 复制`;
+    clearTimeout(timer);
+    timer = setTimeout(() => ($(id).textContent = label), 6000);
+  };
+}
+
 const STATE = { host: [T`要先装连接程序`, 'todo'], old: [T`连接程序要更新`, 'todo'], app: [T`没有安装`, ''], login: [T`已安装，还没登录`, 'todo'], ready: [T`已登录，可以用`, 'good'], error: [T`检测失败`, 'todo'] };
 
 /** 走到哪一步了：'host' | 'old' | 'app' | 'login' | 'ready' | 'error' */
@@ -184,7 +204,7 @@ async function loadModels(provider) {
   select.value = chosen;
 }
 
-for (const [id, action] of [['do-install', 'install'], ['do-login', 'login']]) {
+for (const [id, action] of [['do-install', 'install'], ['login-terminal', 'login']]) {
   $(id).onclick = async () => {
     $(id).disabled = true;
     try {
@@ -196,6 +216,29 @@ for (const [id, action] of [['do-install', 'install'], ['do-login', 'login']]) {
     setTimeout(() => ($(id).disabled = false), 3000);
   };
 }
+$('login-terminal').addEventListener('click', () => say($('login-msg'), T`终端如果先问了别的，例如要不要更新 oh-my-zsh，先回答它，再回来点一次。`, 'after'));
+// 登录：官方命令自己打开浏览器。旧的连接程序不会，就还用终端
+$('do-login').onclick = async () => {
+  const { provider } = settings;
+  say($('login-msg'), T`正在打开浏览器`, 'after');
+  $('do-login').disabled = true;
+  setTimeout(() => ($('do-login').disabled = false), 3000); // 关错了页面可以再点一次
+  try {
+    await api('loginLocal', { provider });
+    say($('login-msg'), '', 'after');
+  } catch (e) {
+    if (provider !== settings.provider) return;
+    if (e.code === 'old-host') return $('login-terminal').click();
+    say($('login-msg'), e.message, 'after bad');
+  }
+  if (provider === settings.provider) checkLocal(true);
+};
+chrome.storage.session.onChanged.addListener(({ signIn }) => {
+  const { provider, url = '' } = signIn?.newValue || {};
+  if (provider !== settings.provider || !/^https:\/\/(claude\.ai|claude\.com|auth\.openai\.com|accounts\.google\.com)\//.test(url)) return;
+  say($('login-msg'), T`请在浏览器里登录，好了以后这里会自动更新。`, 'after');
+  $('login-msg').append(' ', Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: T`没有打开？点这里` }));
+});
 $('recheck').addEventListener('click', () => checkLocal());
 keepLogin = confirmTwice($('logout'), () => {
   say($('logout-note'), T`这台电脑上的 ${APPS[settings.provider].name} 会一起退出，终端里再用要重新登录。`);

@@ -75,7 +75,7 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 
 ## 快速开始
 
-**1. 下载**　到 [Releases](https://github.com/z3roll/refract/releases/latest) 下载 `refract-1.0.0.zip` 并解压，放到一个不会移动的位置。
+**1. 下载**　到 [Releases](https://github.com/z3roll/refract/releases/latest) 下载最新的 `refract-….zip` 并解压，放到一个不会移动的位置。
 
 **2. 装进 Chrome**　打开 `chrome://extensions`，打开右上角的“开发者模式”，点“加载已解压的扩展程序”，选解压出来的 `extension` 文件夹。
 
@@ -95,18 +95,22 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 
 <br>
 
-浏览器插件不能直接运行本机程序，需要装一个很小的连接程序。自动备份到云盘文件夹也靠它。每台电脑装一次就行，在终端进入解压出来的文件夹，运行：
+浏览器插件不能直接运行本机程序，需要装一个很小的连接程序，自动备份到云盘文件夹也靠它。每台电脑装一次就行。
+
+打开“终端”，粘贴下面这行，按回车：
 
 ```bash
-bash native-host/install.sh
+ curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash
 ```
 
-不需要管理员权限，也不会一直在后台运行，Chrome 用到时才启动它。需要 Python 3.8 以上（没有时先运行 `xcode-select --install`）。装好后，设置页会带你完成官方程序的安装和登录。登录在官方页面里进行，Refract 不读取也不保存你的账号凭据。
+不用管在哪个文件夹，不需要管理员密码，也不用先装别的东西。设置页会自动发现它，再带你完成官方程序的安装和登录。登录在官方页面里进行，Refract 不读取也不保存你的账号凭据。
+
+它只写你自己的用户目录，平时不在后台运行，Chrome 用到时才启动。想先看看它做什么，可以读[安装脚本](native-host/install.sh)。
 
 卸载：
 
 ```bash
-bash native-host/install.sh --uninstall
+ curl -fsSL https://github.com/z3roll/refract/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
 </details>

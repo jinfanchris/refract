@@ -132,7 +132,8 @@ function makeup(sum) {
     seg.style.flexGrow = n;
     return seg;
   }));
-  return card(T`输入和输出`, strip, el('ul', 'legend', ...parts.map(([name, n, kind]) => el('li', '', el('i', `swatch ${kind}`), el('span', '', name), num(n), el('small', '', percent(n, sum.total))))));
+  const about = el('p', 'about', T`新输入是第一次发给模型的内容。读自缓存是和前面请求相同的部分，通常便宜很多。输出是译文和模型的思考。`);
+  return card(T`输入和输出`, strip, el('ul', 'legend', ...parts.map(([name, n, kind]) => el('li', '', el('i', `swatch ${kind}`), el('span', '', name), num(n), el('small', '', percent(n, sum.total))))), about);
 }
 
 const ranked = (rows, keyOf) => [...groupBy(rows, keyOf)].map(([key, part]) => ({ key, ...add(part) })).sort((a, b) => b.total - a.total);

@@ -32,18 +32,25 @@
       <div class="panel" data-for="local">
         <ol class="steps" id="steps">
           <li id="step-host"><b>装连接程序</b><div class="todo">
-            <p>浏览器插件不能直接运行本机的程序，需要一个很小的连接程序。只用装一次，更新插件后可能要再装。</p>
-            <p>在访达里打开插件所在的文件夹，双击“安装连接程序.command”。如果提示无法打开，右键点它再选“打开”。</p>
-            <p class="or">也可以在终端里进入那个文件夹，运行 ./native-host/install.sh</p>
+            <div class="mac">
+              <p>浏览器插件不能直接运行本机的程序，需要一个很小的连接程序，每台电脑装一次。</p>
+              <p>打开“终端”（按 ⌘ 空格，输入“终端”，回车），粘贴下面这行，再按回车。装好后这里会自动更新。</p>
+              <pre id="host-cmd"></pre>
+              <button type="button" class="primary" id="copy-host">复制命令</button>
+              <p class="after">不用管在哪个文件夹，也不需要管理员密码。连不上 GitHub 时，可以在访达里双击插件文件夹里的“安装连接程序.command”。</p>
+            </div>
+            <p class="other" hidden>连接程序目前只支持 macOS。这台电脑请选上面的“OpenAI 兼容接口”。</p>
           </div></li>
           <li id="step-app"><b>安装 <span class="app"></span></b><div class="todo">
             <p>没有在这台电脑上找到它。点下面的按钮会打开“终端”，运行官方的安装命令，装好后接着让你登录。</p>
             <pre id="install-cmd"></pre>
-            <button type="button" class="primary" id="do-install">打开终端安装</button> <a id="install-doc" target="_blank" rel="noopener noreferrer">官方说明</a>
+            <button type="button" class="primary" id="do-install">打开终端安装</button> <button type="button" id="copy-install">复制命令</button> <a id="install-doc" target="_blank" rel="noopener noreferrer">官方说明</a>
+            <p class="after">终端没有反应或者报错时，点“复制命令”，自己粘贴到终端里按回车。</p>
           </div></li>
           <li id="step-login"><b>登录你自己的账号</b><div class="todo">
-            <p>点下面的按钮会打开“终端”，运行官方的登录命令，再跳到浏览器里的官方登录页。登录只在官方页面里进行，插件看不到你的账号和密码。</p>
-            <button type="button" class="primary" id="do-login">打开终端登录</button>
+            <p>点下面的按钮会在浏览器里打开官方登录页，登录好后这里会自动更新。登录只在官方页面里进行，插件看不到你的账号和密码。</p>
+            <button type="button" class="primary" id="do-login">打开登录页</button> <button type="button" class="link" id="login-terminal">改用终端登录</button>
+            <p class="after" id="login-msg" role="status"></p>
           </div></li>
         </ol>
         <p class="status" id="local-status" role="status"><span class="dot"></span><span class="msg">正在检测</span><button type="button" id="logout" hidden>退出登录</button><button type="button" id="recheck">重新检测</button><small id="logout-note" role="status"></small></p>

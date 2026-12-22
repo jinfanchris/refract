@@ -5,7 +5,7 @@ import './lib/i18n.js';
 import { getSettings, saveSettings, isConfigured, activeModel, LOCAL } from './lib/settings.js';
 import { systemPrompt, userPrompt, SegmentParser, ASK, ASK_VERSION, withoutThinking, speaks } from './lib/prompt.js';
 import { streamOpenAI, listModels } from './lib/openai.js';
-import { streamLocal, localStatus, setupLocal, logoutLocal, cloudCall, NEED } from './lib/local.js';
+import { restartHost, streamLocal, localStatus, setupLocal, loginLocal, logoutLocal, cloudCall, NEED } from './lib/local.js';
 import { keyFor, refKeyFor, read, write } from './lib/cache.js';
 import * as library from './lib/library.js';
 import * as cloud from './lib/cloud.js';
@@ -901,9 +901,16 @@ const api = {
   },
   async localStatus({ provider, models }) {
     const s = await localStatus(provider, models);
-    return { ...s, outdated: (s.version || 1) < NEED };
+    const outdated = (s.version || 1) < NEED;
+    if (outdated) restartHost(); // 用户可能正在更新它
+    return { ...s, outdated };
   },
   setupLocal: ({ provider, action }) => setupLocal(provider, action),
+  async loginLocal({ provider }) {
+    await chrome.storage.session.remove('signIn');
+    await loginLocal(provider, (url) => chrome.storage.session.set({ signIn: { provider, url } }));
+    await chrome.storage.session.remove(['signIn', 'localModels']);
+  },
   async logoutLocal({ provider }) {
     await logoutLocal(provider);
     await chrome.storage.session.remove('localModels'); // 工具栏里的模型菜单下次重新检测
