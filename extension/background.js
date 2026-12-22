@@ -15,7 +15,7 @@ import './lib/signals.js';
 import { findVenue, describeVenue, matchVenue } from './lib/venue.js';
 import { paperMarkdown, fileName } from './lib/markdown.js';
 import { fetchInTab, reachable, saveFile, filesSize, removeFiles, removeAllFiles } from './lib/files.js';
-import { lookupPaper, checkOpenAlexKey } from './lib/papers.js';
+import { lookupPaper, pdfsOf, checkOpenAlexKey } from './lib/papers.js';
 import { authorsOf, authorInfo, pick } from './lib/authors.js';
 import { LlmError } from './lib/errors.js';
 import * as spend from './lib/spend.js';
@@ -386,9 +386,12 @@ chrome.runtime.onConnect.addListener((port) => {
       const settings = await getSettings();
       const fresh = msg.mode === 'fresh';
       const { id, hits, used } = await library.openPaper(msg.paper, msg.texts, { scope: scopeOf(settings), lang: settings.lang, fresh, peek: msg.mode === 'library' });
-      session = { id, texts: msg.texts, paper: msg.paper, mode: msg.mode, fresh, source: { abs: msg.abstract, refs: msg.paper.refs }, signals: msg.signals, pending: new Map(), done: hits.filter(Boolean).length, total: hits.length };
+      session = { id, texts: msg.texts, paper: msg.paper, mode: msg.mode, fresh, source: { abs: msg.abstract, refs: msg.paper.refs }, signals: msg.signals, pending: new Map(), have: new Set(msg.texts.filter((_, i) => hits[i])), done: hits.filter(Boolean).length, total: hits.length };
       if (session.done) flush();
       send({ type: 'lookup', id, hits, used: used.map((s) => s.split('|').slice(0, 2).join('|')) });
+    } else if (msg.type === 'reject') {
+      // 存下的译文核对不过，等着重译
+      session.done -= msg.sources.filter((s) => session.have.delete(s)).length;
     } else if (msg.type === 'cancel') {
       running.forEach((c) => c.abort());
     } else if (msg.type === 'accept') {
@@ -612,6 +615,16 @@ async function labelPaper(id, { head = '', meta = null, open = null, doi = '', a
 
 const webUrl = (u) => (/^https?:\/\//i.test(u) ? u : '');
 /** 页面传来的被引论文 → 文献库认得的样子。url 是 PDF，page 是论文主页；连主页都没有就给搜索页 */
+/** 文献库里这篇的 PDF 下载不了时，找找别处有没有，以及论文自己的网页 */
+async function otherPdfs({ url }) {
+  const p = (await library.listPapers()).find((x) => x.formats.pdf?.url === url);
+  if (!p) return { urls: [], home: '' };
+  const doi = p.id.startsWith('doi:') ? p.id.slice(4) : '';
+  const arxiv = p.id.startsWith('arxiv:') ? p.id.slice(6) : '';
+  const urls = await pdfsOf({ title: p.title, raw: p.title, authors: '', year: '', url: '', doi, arxiv });
+  return { urls: urls.filter((u) => u !== url).slice(0, 4), home: doi ? `https://doi.org/${doi}` : arxiv ? `https://arxiv.org/abs/${arxiv}` : '' };
+}
+
 function citedPaper(paper) {
   const { title = '', doi = '', arxiv = '', pdf = '', url = '' } = clip(paper, 1000);
   const ax = /^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})$/.test(arxiv) ? arxiv : '';
@@ -905,6 +918,7 @@ const api = {
   openPaper: openFromLibrary,
   refState,
   addRef,
+  otherPdfs,
   restart: (_, sender) => startOnPage(sender.tab.id, 'fresh'),
   async usage() {
     const u = await library.usage();

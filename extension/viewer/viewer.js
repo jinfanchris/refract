@@ -1,5 +1,5 @@
 import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
-import { readFile } from '../lib/files.js';
+import { readFile, saveFile } from '../lib/files.js';
 
 const PT = globalThis.PT;
 const LIB = new URL('../vendor/pdfjs/', import.meta.url).href;
@@ -24,27 +24,96 @@ const placed = new Map(); // 页码 → [{ seg, part, layout }]
 
 // ---------- 打开文件 ----------
 
-// back：有的网站只让它自己的网页取 PDF，请用户回到原网页再点一次图标
-function fail(message, back = false) {
+// page：有的网站只让它自己的网页取 PDF，请用户到那个网页再点一次图标
+function fail(message, page = '') {
   const p = Object.assign(document.createElement('p'), { className: 'empty', textContent: message });
-  if (back) p.append(document.createElement('br'), Object.assign(document.createElement('a'), { href: source, textContent: T`回到原网页` }), T`，看到论文后再点一次插件图标。`);
+  if (page) p.append(document.createElement('br'), Object.assign(document.createElement('a'), { href: page, textContent: page === source ? T`回到原网页` : T`打开论文的网页` }), T`，看到论文后再点一次插件图标。`);
   if (source.startsWith('file:')) p.append(document.createElement('br'), Object.assign(document.createElement('button'), { type: 'button', textContent: T`去打开这个权限`, onclick: () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }) }));
   main.replaceChildren(p);
   $('status').textContent = '';
 }
 
-function download(url) {
+/** 下载时页面中间也写明在做什么，不留一片空白 */
+function waiting(text) {
+  const p = Object.assign(document.createElement('p'), { className: 'empty waiting', textContent: text });
+  main.replaceChildren(p);
+}
+
+function readLocal(url) {
   // file:// 只能用 XHR 读取
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url);
     xhr.responseType = 'arraybuffer';
-    xhr.withCredentials = !url.startsWith('file:');
-    xhr.onprogress = (e) => ($('status').textContent = e.lengthComputable ? T`正在下载 ${Math.round((e.loaded / e.total) * 100)}%` : T`正在下载 ${(e.loaded / 1048576).toFixed(1)} MB`);
-    xhr.onload = () => (xhr.response?.byteLength && (xhr.status === 200 || xhr.status === 0) ? resolve(xhr.response) : reject(new Error(T`下载失败（${xhr.status}）`)));
-    xhr.onerror = () => reject(new Error(url.startsWith('file:') ? T`读不到这个本地文件。打开“允许访问文件网址”以后，再刷新这一页。` : T`下载失败，请检查网络后刷新重试。`));
+    xhr.onload = () => (xhr.response?.byteLength ? resolve(xhr.response) : reject(new Error(T`下载失败（${xhr.status}）`)));
+    xhr.onerror = () => reject(new Error(T`读不到这个本地文件。打开“允许访问文件网址”以后，再刷新这一页。`));
     xhr.send();
   });
+}
+
+const STALL = 15000; // 这么久没有收到新的数据，就算停住了
+
+const holds = (bytes, mark) => new TextDecoder('latin1').decode(bytes).includes(mark);
+
+async function download(url) {
+  const ctl = new AbortController();
+  let timer;
+  const alive = (ended) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ctl.abort(), ended ? 2000 : STALL);
+  };
+  const parts = [];
+  let got = 0;
+  const whole = () => new Blob(parts).arrayBuffer();
+  try {
+    alive();
+    const res = await fetch(url, { credentials: 'include', signal: ctl.signal });
+    if (!res.ok) throw Object.assign(new Error(T`下载失败（${res.status}）`), { told: true });
+    const total = res.headers.get('content-encoding') ? 0 : Number(res.headers.get('content-length')) || 0;
+    const reader = res.body.getReader();
+    for (let checked = false; ;) {
+      const { done, value } = await reader.read();
+      if (value) {
+        alive(holds(value.subarray(-1024), '%%EOF')); // 看到结尾标记后只再等两秒
+        parts.push(value);
+        got += value.length;
+        $('status').textContent = total ? T`正在下载 ${Math.min(100, Math.round((got / total) * 100))}%` : T`正在下载 ${(got / 1048576).toFixed(1)} MB`;
+      }
+      if (!checked && (done || got >= 1024)) {
+        checked = true;
+        if (!holds(new Uint8Array(await new Blob(parts).slice(0, 1024).arrayBuffer()), '%PDF-')) throw Object.assign(new Error(T`这个地址返回的不是 PDF。`), { told: true });
+      }
+      if (done) return await whole();
+    }
+  } catch (e) {
+    if (e.told) throw e;
+    // 有的网站发完了也不断开连接：文件末尾已经收到，就当下载完了
+    if (got && holds(new Uint8Array(await new Blob(parts).slice(-2048).arrayBuffer()), '%%EOF')) return whole();
+    throw new Error(ctl.signal.aborted ? (got ? T`网站传到一半停住了。` : T`网站一直没有回应。`) : T`下载失败，请检查网络后刷新重试。`);
+  } finally {
+    clearTimeout(timer);
+    ctl.abort();
+  }
+}
+
+/** 这个地址下载不了，就看文献库里这篇别处有没有。找到后存一份，下次直接打开 */
+async function fetchPdf() {
+  if (!/^https?:/.test(source)) return readLocal(source);
+  waiting(T`正在下载 PDF`);
+  try {
+    return await download(source);
+  } catch (first) {
+    waiting(`${first.message}${T`正在找别的来源`}`);
+    $('status').textContent = '';
+    const { urls, home } = await PT.api('otherPdfs', { url: source }).catch(() => ({ urls: [], home: '' }));
+    for (const url of urls) {
+      const data = await download(url).catch(() => null);
+      if (!data) continue;
+      await saveFile(source, new Blob([data], { type: 'application/pdf' })).catch(() => {});
+      return data;
+    }
+    throw Object.assign(first, { page: home || source });
+  }
 }
 
 async function open() {
@@ -52,13 +121,12 @@ async function open() {
   $('name').textContent = decodeURIComponent(source.split(/[?#]/)[0].split('/').pop() || source);
   let data;
   try {
-    data = (await readFile(source)) || (await download(source));
+    data = (await readFile(source)) || (await fetchPdf());
   } catch (e) {
-    return fail(e.message, /^https?:/.test(source));
+    return fail(e.message, e.page);
   }
-  if (!new TextDecoder('latin1').decode(new Uint8Array(data, 0, Math.min(1024, data.byteLength))).includes('%PDF-')) {
-    return fail(T`这个地址返回的不是 PDF。`, true);
-  }
+  if (!holds(new Uint8Array(data, 0, Math.min(1024, data.byteLength)), '%PDF-')) return fail(T`这个地址返回的不是 PDF。`, /^https?:/.test(source) ? source : '');
+  $('status').textContent = T`正在打开`;
   const read = (bytes) => pdfjs.getDocument({
     data: bytes, fontExtraProperties: true, isEvalSupported: false,
     cMapUrl: `${LIB}cmaps/`, standardFontDataUrl: `${LIB}standard_fonts/`, wasmUrl: `${LIB}wasm/`, iccUrl: `${LIB}iccs/`,
@@ -74,6 +142,7 @@ async function open() {
   } catch (e) {
     return fail(e.name === 'PasswordException' ? T`这个 PDF 有密码保护，暂时打不开。` : T`PDF 打不开：${e.message}`);
   }
+  main.replaceChildren();
   $('total').textContent = doc.numPages;
   config = await PT.api('config');
   PT.warnStale(config, $('update'));

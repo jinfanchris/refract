@@ -311,7 +311,14 @@
   const ENDS_SENTENCE = /[.!?:;。][)\]”"'’]*\s*(\[[\d,\s–-]+\])?$/;
   const center = (l) => (l.x0 + l.x1) / 2;
 
-  function joins(block, line, lead) {
+  // 列表项的第一行：下一行往里缩，和文字对齐。有编号的（段落里正好以 (1) 开头的行，下一行不会缩），
+  // 或者上一行话已说完、这一行没说完就缩进去的（“State 1: …”这类）；新段落的首行缩进不会接在没说完的行后面
+  const startsItem = (prev, line, next, lead) => Boolean(next) && !NUMBERED.test(next.str) && next.zone === line.zone
+    && (NUMBERED.test(line.str) || (ENDS_SENTENCE.test(prev.str) && !ENDS_SENTENCE.test(line.str) && /^\p{Lu}/u.test(line.str)))
+    && Math.abs(next.size - line.size) < 0.08 * line.size + 0.1 && next.y - line.y > 0.4 * line.size && next.y - line.y < 1.4 * lead * line.size
+    && next.x0 - line.x0 > 0.6 * line.size && next.x0 - line.x0 < 4 * line.size;
+
+  function joins(block, line, lead, next) {
     const ls = block.lines;
     const prev = ls.at(-1);
     const em = prev.size;
@@ -329,7 +336,7 @@
     const runIn = isBold(line.items[0].font) && /^\p{Ll}/u.test(line.str);
     if ((prev.bold > 0.95 && line.bold < 0.3 && !runIn) || (line.bold > 0.95 && prev.bold < 0.3)) return false;
     if (prev.mono > 0.8 !== line.mono > 0.8) return false;
-    if (BULLET.test(line.str)) return false;
+    if (BULLET.test(line.str) || startsItem(prev, line, next, lead)) return false;
     if (line.bold > 0.9 && /^(\d+\.)*\d+\.?\s+\p{Lu}/u.test(line.str)) return false; // 紧挨着的下一级标题
     const marked = BULLET.test(ls[0].str) || NUMBERED.test(ls[0].str);
     const centered = Math.abs(center(line) - center(prev)) < 2.5;
@@ -342,16 +349,18 @@
     if (centered) return true;
     if (ls.length === 1) {
       if (delta < 0) return delta > -4.5 * em && !marked;
-      return marked && delta < 4 * em;
+      // 悬挂缩进：有编号、项目符号的，或者上一行话没说完、这一行接着以小写开头的（“Default: …”这类说明列表）
+      const midway = !ENDS_SENTENCE.test(prev.str) && /^\p{Ll}/u.test(line.str) && prev.chars > 20;
+      return (marked || midway) && delta < 4 * em;
     }
     return false;
   }
 
   function buildBlocks(page, lines, lead) {
     const blocks = [];
-    for (const line of lines) {
+    for (const [i, line] of lines.entries()) {
       const last = blocks.at(-1);
-      if (last && last.zone === line.zone && joins(last, line, lead)) last.lines.push(line);
+      if (last && last.zone === line.zone && joins(last, line, lead, lines[i + 1])) last.lines.push(line);
       else blocks.push({ page: page.index, zone: line.zone, lines: [line] });
     }
     for (const b of blocks) {

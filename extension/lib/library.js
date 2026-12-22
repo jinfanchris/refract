@@ -120,7 +120,7 @@ export async function translationOf(p, keys) {
   const sure = rows.every(([, n]) => n >= 0);
   if (sure) rows.sort((a, b) => a[1] - b[1]);
   const [, provider, name] = groups[0].split('|');
-  return { texts: rows.map(([k]) => got[k]).filter((x) => typeof x === 'string'), model: provider === 'openai' ? name : `${provider} ${name}`, sure };
+  return { texts: rows.map(([k]) => got[k]).filter((x) => typeof x === 'string').map((x) => x.replace(/\u2060$/, '')), model: provider === 'openai' ? name : `${provider} ${name}`, sure };
 }
 
 /** 把新存下的键记到论文名下。sizes: { 键: 字节数 }；order 是这个模型下全文各段的键，按文中顺序 */

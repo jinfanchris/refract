@@ -4,7 +4,8 @@ export const PROMPT_VERSION = 1;
 // 发给模型的写法尽量短：每段以 #N 开头，占位符 <x1/> 写成 {1}，<g1>…</g1> 写成 {1:…}。
 // 同样的译文，比每段套一对标签少用四分之一左右的 token。程序里和缓存里仍然是原来的写法。
 export const systemPrompt = ({ lang, title }) => `Translate paper segments into ${lang} for a researcher.${title ? ` Paper: ${title}` : ''}
-Input and output format: each segment starts on a new line with #N. Output every segment with the same #N in the same order, then a last line #0. Nothing else: no notes, no markdown.
+Input and output format: each segment starts on a new line with its own number #N; the numbers are not consecutive. Output every segment under its own #N in the same order, then a last line #0. Nothing else: no notes, no markdown.
+- A segment may begin or end mid-sentence. Translate each one on its own: never merge, split or complete segments.
 - Faithful, complete, fluent academic ${lang}; reorder sentences where needed; add or omit nothing.
 - {1} is a hidden formula, citation or symbol: copy each exactly once, where it belongs. {1:words} is formatted text: keep the wrapper around the translated words.
 - Keep as is: names of people, systems, models, methods, datasets; acronyms; code; URLs; numbers with units; citations. Use established ${lang} terms consistently, and the source term where none exists. Translate labels such as "Figure 3:".
@@ -29,8 +30,10 @@ function fromWire(text, source) {
   return LITERAL.test(source) ? out.replace(/｛/g, '{') : out;
 }
 
-/** 编号在一批里从 1 数起，越短越省 */
-export const userPrompt = (segments) => `${segments.map((s, i) => `#${i + 1} ${toWire(s.text)}`).join('\n')}\n#0`;
+// 编号故意不连续：连续的话，模型把两段并成一段后会自己接着往下数，后面就全部错一格
+const numberOf = (i) => 101 + ((i * 367) % 899);
+
+export const userPrompt = (segments) => `${segments.map((s, i) => `#${numberOf(i)} ${toWire(s.text)}`).join('\n')}\n#0`;
 
 // ---------- 划词解释、被引论文介绍、分配文件夹、提取概念 ----------
 
@@ -121,7 +124,7 @@ export const withoutThinking = (s) => {
 export class SegmentParser {
   /** segments 和发给 userPrompt 的是同一批、同样的顺序 */
   constructor(segments, onSegment) {
-    Object.assign(this, { segments, onSegment, buf: '', at: 0, thinking: null });
+    Object.assign(this, { onSegment, buf: '', thinking: null, segments: new Map(segments.map((s, i) => [numberOf(i), s])) });
   }
 
   push(chunk) {
@@ -152,7 +155,7 @@ export class SegmentParser {
         this.buf = this.buf.slice(m.index);
         return;
       }
-      const seg = this.segments[Number(m[1]) - 1];
+      const seg = this.segments.get(Number(m[1]));
       const text = this.buf.slice(m.index + m[0].length, next ? next.index : undefined).replace(/\n```\s*$/, '').trim();
       if (seg && text) this.onSegment(seg.id, fromWire(text, seg.text));
     }

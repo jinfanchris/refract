@@ -96,6 +96,9 @@ function fromOpenAlex(w) {
   for (const [word, at] of Object.entries(w.abstract_inverted_index || {})) at.forEach((i) => (words[i] = word));
   const sources = (w.locations || []).concat(w.primary_location || []).filter(Boolean);
   const venue = sources.map((l) => l.source).find((s) => s && s.type !== 'repository')?.display_name || '';
+  // 大学、机构的论文库一般能直接下载，出版社的网站常常只让自己的网页取，排在后面
+  const open = (l) => l.source?.type === 'repository';
+  const pdfs = uniq([...sources.filter(open), ...sources.filter((l) => !open(l))].map((l) => l.pdf_url));
   return {
     title: clean(w.display_name),
     authors: (w.authorships || []).map((a) => a.author?.display_name).filter(Boolean),
@@ -106,7 +109,8 @@ function fromOpenAlex(w) {
     citations: w.cited_by_count || 0,
     doi: bareDoi(w.doi),
     arxiv: sources.map((l) => arxivOf(l.landing_page_url) || arxivOf(l.pdf_url)).find(Boolean) || arxivOf(w.doi),
-    pdf: sources.map((l) => l.pdf_url).find(Boolean) || '',
+    pdf: pdfs[0] || '',
+    pdfs,
     source: 'OpenAlex',
   };
 }
@@ -162,12 +166,21 @@ function merge(a, b) {
   if (!a || !b) return a || b;
   const out = { ...a, citations: Math.max(a.citations, b.citations) };
   for (const k of ['authors', 'institutions', 'year', 'venue', 'abstract', 'doi', 'arxiv', 'pdf']) if (!a[k] || a[k].length === 0) out[k] = b[k];
+  out.pdfs = uniq([...(a.pdfs || [a.pdf]), ...(b.pdfs || [b.pdf])]);
   if (out.source !== b.source) out.source = `${a.source}、${b.source}`;
   return out;
 }
 
 // 几百人的作者名单只留前 20 个，记下总数
 const compact = (p) => p && { ...p, authorCount: p.authors.length, authors: p.authors.slice(0, 20), institutions: p.institutions.slice(0, 12) };
+
+/** 这篇论文能找到的全部 PDF 地址 */
+export async function pdfsOf(ref) {
+  const found = await Promise.allSettled([openAlex(ref), semanticScholar(ref)]);
+  const list = found.map((r) => r.value).filter(Boolean);
+  const arxiv = ref.arxiv || list.map((p) => p.arxiv).find(Boolean);
+  return uniq([arxiv && `https://arxiv.org/pdf/${arxiv}`, ...list.flatMap((p) => p.pdfs || [p.pdf])]).filter((u) => /^https?:/.test(u));
+}
 
 /** 返回 { info, sure }。info 为 null 表示没查到；sure 为 false 表示有的论文库没查成，过一阵值得再查。全都没查成就抛错 */
 export async function lookupPaper(ref, signal) {

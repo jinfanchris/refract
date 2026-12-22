@@ -21,6 +21,7 @@
     .tab { position: fixed; left: 0; top: calc(var(--top) + 90px); writing-mode: vertical-rl; letter-spacing: 2px; padding: 12px 6px; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; box-shadow: 0 2px 10px rgb(0 0 0 / .1); }
     input { font: inherit; color: var(--fg); background: var(--quote); border: 1px solid transparent; border-radius: 7px; padding: 6px 10px; }
     input:focus { outline: none; border-color: var(--accent); }
+    .tree { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
     .find { flex: none; display: flex; align-items: center; gap: 4px; margin: 10px 8px 4px 12px; }
     .find input { flex: 1; min-width: 0; }
     .find button { display: inline-flex; padding: 7px; color: var(--dim); }
@@ -111,7 +112,7 @@
      * onFilter  搜索的字或选中的标签变化时调用，用 hit(论文) 判断要不要显示
      */
     constructor({ top = 0, open = true, width = PT.LIBRARY_WIDTH, url = '', onLayout, onPick, onFilter }) {
-      Object.assign(this, { url, width, onLayout, onPick, onFilter, papers: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, filter: '', picks: [], editing: null });
+      Object.assign(this, { url, width, onLayout, onPick, onFilter, papers: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, revealed: null, peek: new Set(), filter: '', picks: [], editing: null });
       this.wanted = open;
       this.roomy = true;
       this.forced = false;
@@ -240,7 +241,16 @@
       this.current = current;
       const got = await PT.api('library').catch(() => null);
       if (got) Object.assign(this, got); // papers、folders（按上下级排好）、labels、kinds、bytes（全部缓存占用）
+      const now = this.papers.find((p) => p.id === current);
+      const found = now && this.revealed !== current;
+      if (found) {
+        // 正在读的这篇第一次出现：它在折起来的文件夹里也要露出来。只是这次展开，不改用户记住的折叠状态
+        this.revealed = current;
+        this.peek = new Set([this.#placeOf(now)]);
+        for (let f = this.folders.find((x) => x.id === now.folder); f; f = this.folders.find((x) => x.id === f.parent)) this.peek.add(f.id);
+      }
       this.#render();
+      if (found) this.tree.querySelector('.paper.current')?.scrollIntoView({ block: 'nearest' });
     }
 
     async #change(name, args) {
@@ -359,14 +369,14 @@
       const branch = (parent) => this.#children(parent).flatMap((f) => {
         const count = total(f.id);
         if (narrowed && !count) return [];
-        const open = narrowed ? true : !f.folded;
+        const open = narrowed || !f.folded || this.peek.has(f.id);
         return [this.#folder(f, count, open), ...(open ? [...branch(f.id), ...shown.filter((p) => this.#placeOf(p) === f.id).map((p) => this.#paper(p, f.depth + 1))] : [])];
       });
       // “未分类”一直在，不能改名和删除。新译的论文先落在这里，所以放最上面
       const rows = [];
       const loose = shown.filter((p) => !this.#placeOf(p));
       if (!narrowed || loose.length) {
-        const open = narrowed || !this.looseFolded;
+        const open = narrowed || !this.looseFolded || this.peek.has('');
         rows.push(this.#folder({ id: '', name: T`未分类`, depth: 0 }, loose.length, open));
         if (open && !narrowed && this.folders.length && (loose.length || this.tidied)) rows.push(this.#tidy(loose));
         if (open) rows.push(...loose.map((p) => this.#paper(p, 1)));
@@ -458,6 +468,7 @@
       name.onclick = () => {
         if (f.id) f.folded = open;
         else this.looseFolded = open;
+        this.peek.delete(f.id);
         this.#render();
         PT.api('foldFolder', { id: f.id, folded: open });
       };

@@ -18,7 +18,25 @@
     // Antigravity 每次自带一万多 token 的说明，次数越少越好
     agy: { first: 8000, chars: 16000, count: 100 },
   };
-  const MAX_ROUNDS = 3;
+  const MAX_ROUNDS = 4;
+  const SURE = '\u2060'; // 译文末尾的记号（看不见的字符）：单独译过或重译过，不用再核对
+  // 这一段是不是接着上一段没说完的话：上一段不是句尾，这一段又以小写字母开头
+  const continues = (prev, next) => {
+    const a = PT.plainText(prev.text);
+    return /^\p{Ll}/u.test(PT.plainText(next.text)) && !/[.!?:;。！？：；][)\]”"'’]*$/.test(a);
+  };
+  /** 一句话被公式或分栏切成两段时，后半截往后挪一位，不让它们挨着发，免得模型并成一段译 */
+  const apart = (segs) => {
+    const out = [];
+    const wait = [];
+    segs.forEach((s, i) => {
+      if (i && continues(segs[i - 1], s)) return wait.push(s);
+      out.push(s);
+      if (wait.length && !continues(s, wait[0])) out.push(wait.shift());
+    });
+    return [...out, ...wait];
+  };
+
   const AHEAD = 2.5; // “看到哪译到哪”时，提前译好当前位置前后这么多屏
 
   PT.Job = class {
@@ -43,6 +61,11 @@
     /** 译文里不是当前模型出的那些：[[来源, 模型名]] */
     get reused() {
       return [...this.used].map((u) => u.split('|')).filter(([p, m]) => p !== this.config.provider || m !== this.config.model);
+    }
+
+    /** 论文多半是英文，译成英文时原样交回来是正常的 */
+    get #same() {
+      return this.config.lang === 'English';
     }
 
     /** 看得到的都译好了，剩下的等用户往下翻 */
@@ -136,7 +159,14 @@
         this.onLookup = ({ id, hits, used }) => {
           this.paperId = id;
           used.forEach((u) => this.used.add(u));
-          hits.forEach((text, i) => text && this.#accept(this.segments[i].id, text, true));
+          // 存下的译文也核对一遍：以前放错段的不用，等着重译
+          const wrong = PT.misplaced(this.segments.map((s) => s.text), hits.map((t) => (t?.endsWith(SURE) ? null : t)), this.#same);
+          hits.forEach((text, i) => {
+            if (!text) return;
+            if (wrong.has(i)) this.status.get(this.segments[i].id).redo = true;
+            else this.#accept(this.segments[i].id, text, true);
+          });
+          if (wrong.size) this.port?.postMessage({ type: 'reject', sources: [...wrong].map((i) => this.segments[i].text) });
           resolve();
         };
         this.port.postMessage({ type: 'lookup', texts: this.segments.map((s) => s.text), paper: this.paper, abstract: this.context.abstract, signals: this.signals, mode: this.mode });
@@ -200,8 +230,9 @@
         clearTimeout(this.idler);
         const [segs] = this.queue.splice(best, 1);
         const batch = ++this.batchId;
-        this.batches.set(batch, segs);
-        this.port.postMessage({ type: 'batch', batch, segments: segs.map(({ id, text }) => ({ id, text })), context: this.context });
+        const list = apart(segs);
+        this.batches.set(batch, { segs, list, check: new PT.Placing(list.map((s) => s.text), this.#same) });
+        this.port.postMessage({ type: 'batch', batch, segments: list.map(({ id, text }) => ({ id, text })), context: this.context });
         this.rested = false;
       }
       if (this.resting && !this.rested) {
@@ -226,9 +257,9 @@
       if (!cached) {
         this.succeeded = true;
         this.used.add(scope.split('|').slice(0, 2).join('|'));
-        this.port?.postMessage({ type: 'accept', source: st.seg.text, text, scope });
+        this.port?.postMessage({ type: 'accept', source: st.seg.text, text: st.redo && !text.endsWith(SURE) ? text + SURE : text, scope });
       }
-      this.onSegment(st.seg, text);
+      this.onSegment(st.seg, text.replace(SURE, ''));
       this.#notify();
     }
 
@@ -238,9 +269,20 @@
         this.#disconnect();
         return this.onSaved?.();
       }
-      const segs = this.batches.get(m.batch);
-      if (!segs) return;
-      if (m.type === 'segment') return this.#accept(m.id, m.text, false, m.scope);
+      const work = this.batches.get(m.batch);
+      if (!work) return;
+      const { segs, list, check } = work;
+      const use = ([i, text]) => this.#accept(list[i].id, text, false, work.scope);
+      if (m.type === 'segment') {
+        work.scope = m.scope;
+        const i = list.findIndex((s) => s.id === m.id);
+        const text = PT.cleanTranslation(list[i].text, m.text);
+        // 只发了一段就不会放错；核对不过的（数字写法特殊等）做个记号，以后不再怀疑它
+        if (list.length === 1) use([0, check.push(0, text).length || check.held.length ? text : text + SURE]);
+        else check.push(i, text).forEach(use);
+        return;
+      }
+      if (m.type === 'done' && list.length > 1) check.end(!m.truncated).forEach(use);
       this.batches.delete(m.batch);
       if (m.type === 'error') {
         // 后台已经按退避策略重试过。单个批次被接口拒绝（code: request）只影响这一批，其余错误停下来告诉用户。
@@ -263,7 +305,11 @@
         if (++s.round < MAX_ROUNDS) retry.push(s.seg);
         else s.failed = true;
       }
-      const step = m.truncated ? Math.max(1, Math.ceil(retry.length / 2)) : segs.length > 1 && retry.length === segs.length ? Math.ceil(retry.length / 2) : 1;
+      // 每次请求都有固定开销：没译好的先合在一起再试，再不行分成几段一组，最后才一段一段来
+      const round = Math.max(0, ...retry.map((s) => this.status.get(s.id).round));
+      const most = round >= MAX_ROUNDS - 1 ? 1 : round === MAX_ROUNDS - 2 ? 6 : Infinity;
+      const half = m.truncated || retry.length === segs.length ? Math.ceil(retry.length / 2) : retry.length;
+      const step = Math.max(1, Math.min(most, half));
       for (let i = 0; i < retry.length; i += step) this.queue.unshift(retry.slice(i, i + step));
       this.#notify();
       this.#pump();
