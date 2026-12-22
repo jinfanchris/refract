@@ -1,5 +1,5 @@
 {
   "about": {
-    "message": "点一下图标，把网页或 PDF 论文原位翻译。支持划词解释、引用论文介绍、文献库和标签，可用本机 Claude、ChatGPT、Antigravity 或 OpenAI 兼容接口。"
+    "message": "读论文的助手：全文翻译保留版面，划词解释，引用和作者点开就看，自动找代码和数据集。可用 Claude、ChatGPT、Antigravity 套餐或 OpenAI 标准接口。"
   }
 }

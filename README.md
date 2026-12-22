@@ -1,77 +1,114 @@
 <p align="center">
-  <img src="docs/images/hero-zh-CN.webp" alt="Refract：论文原位翻译，左边是原文，右边是译文" width="100%">
+  <img src="docs/images/hero-zh-CN.webp" alt="Refract：读英文论文，像读中文一样" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/z3roll/refract/releases/latest"><img src="https://img.shields.io/github/v/release/z3roll/refract?style=flat-square&color=3a6cff&label=release" alt="最新版本"></a>
-  <img src="https://img.shields.io/badge/Chrome-116%2B-19c3f5?style=flat-square&logo=googlechrome&logoColor=white" alt="Chrome 116 以上">
-  <img src="https://img.shields.io/badge/Manifest-V3-3a6cff?style=flat-square" alt="Manifest V3">
-  <img src="https://img.shields.io/badge/界面-简体%20·%20繁體%20·%20English-19c3f5?style=flat-square" alt="三种界面语言">
+  <a href="https://github.com/z3roll/refract/releases/latest"><img src="https://img.shields.io/github/v/release/z3roll/refract?style=flat-square&color=3a6cff&label=release" alt="release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-19c3f5?style=flat-square" alt="MIT 许可证"></a>
+  <img src="https://img.shields.io/badge/Chrome-116%2B-3a6cff?style=flat-square&logo=googlechrome&logoColor=white" alt="Chrome 116+">
+  <img src="https://img.shields.io/badge/界面-简体%20·%20繁體%20·%20English-19c3f5?style=flat-square" alt="UI languages">
 </p>
 
 <p align="center">
   <a href="#快速开始"><b>快速开始</b></a> ·
-  <a href="#能做什么"><b>能做什么</b></a> ·
-  <a href="#怎么用"><b>怎么用</b></a> ·
-  <a href="docs/guide.md"><b>详细说明</b></a> ·
+  <a href="#为什么用-refract"><b>为什么用它</b></a> ·
+  <a href="#看看效果"><b>看看效果</b></a> ·
+  <a href="#支持哪些论文"><b>支持哪些论文</b></a> ·
   <a href="#隐私"><b>隐私</b></a> ·
   <a href="README.en.md"><b>English</b></a>
 </p>
 
 <br>
 
-打开一篇论文，点一下图标，译文就盖在原文的位置上。版面、公式、图表和引用都留在原处，再点一次切回原文。
+**Refract 是一个读论文的 Chrome 插件。** 点一下图标，整篇论文变成中文，版面不变。看不懂的划一下，引用和作者点一下，有没有公开代码和数据集，它自动帮你找好。
 
-读到不懂的地方，划一下就有解释；看到引用，点一下就知道那篇讲了什么、这里为什么引用它。读过的论文自动收进文献库，按会议、级别和你自己的标签整理好。
+<img src="docs/images/compare-zh-CN.webp" alt="同一页论文，左边是英文原文，右边是中文译文，版面一致">
 
-<br>
+<p align="center"><sub>同一页，左边原文，右边译文。双栏、图表、代码和引用都在原来的位置。再点一次图标就切回原文。</sub></p>
 
-## 能做什么
+## 为什么用 Refract
 
-### 译文留在原来的位置
+- **整篇翻译，版面不变。** 网页和 PDF 都行，公式、图表、代码、引用编号原样保留。不用来回对照两个窗口。
+- **御三家套餐直接用。** 本机登录的 Claude、ChatGPT、Gemini（Antigravity）拿来就用，不用另外买 API。也支持任何 OpenAI 标准接口：DeepSeek、OpenRouter、Ollama 等。
+- **译一次，一直在，几乎不占地方。** 23 页的论文，全部译文只有 **58 KB**，而它的 PDF 有 0.9 MB。下次打开直接显示，不再花 token。
+- **划词就解释。** 不只是翻译这个词，而是说明它在这篇论文里是什么意思。
+- **引用点开就看。** 那篇讲了什么、这里为什么引用它，不用翻到最后找 [27]，也不用另开网页搜。
+- **作者点开就看。** 单位、引用数、h 指数、代表作，还有主页和 Google Scholar。
+- **自动找代码和数据集。** 论文公开了就标出来，点一下跳到原文里说到它的那句话。顺带标好 CCF、CORE 级别和发表的会议。
 
-网页论文直接替换段落。PDF 重新分析版面、逐段排版，双栏、脚注、图注都对得上。公式、代码、引用编号和参考文献保留原样。正在看的部分先译，译过的存在本机，再打开不花钱。
+<img src="docs/images/numbers-zh-CN.webp" alt="58 KB 存下一篇 23 页论文的全部译文；三家套餐加 OpenAI 标准接口；17 个来源实测能译；8 种译文语言">
 
-<br>
+| 读一篇英文论文 | 以前 | 用 Refract |
+| --- | --- | --- |
+| 看懂正文 | 复制一段，切到翻译，再回来找刚才看到哪 | 译文就在原来的位置 |
+| 看懂一个概念 | 翻译软件只给字面意思 | 划一下，结合上下文解释 |
+| 看懂一处引用 | 翻到文末找编号，再去搜标题和摘要 | 点一下 |
+| 了解作者 | 另开网页搜名字，还要分辨同名的人 | 点一下 |
+| 找代码和数据集 | 全文搜 github、dataset | 标签直接告诉你有没有 |
+| 过几天再看 | 重新翻译一遍 | 存着，打开就是 |
+
+## 看看效果
 
 <table>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/cite-zh-CN.webp" alt="点击引用后，右侧介绍被引论文">
-<h3>点引用，看懂它为什么在这里</h3>
-作者、单位、被引次数和会议级别一眼看到，下面说明本文引用它的理由。感兴趣就添加到文献库，选好文件夹，想读的时候再翻译。
+<h3>点引用，知道它为什么在这里</h3>
+<p>先看这篇讲了什么，再看本文为什么引用它。感兴趣就添加到文献库，选好文件夹，想读的时候再翻译。</p>
 </td>
+<td width="50%" valign="top">
+<img src="docs/images/author-zh-CN.webp" alt="点击作者后，右侧显示单位、引用数、研究方向和代表作">
+<h3>点作者，知道这是谁</h3>
+<p>单位、引用数、研究方向和代表作一眼看完，主页和 Google Scholar 直接跳过去。</p>
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 <img src="docs/images/explain-zh-CN.webp" alt="选中一句话后，右侧结合上下文解释">
 <h3>划一下，结合上下文解释</h3>
-选中一个词或一句话，右侧说明它在这篇论文里是什么意思。原文和译文里都能用，问过的不会重复提问。
+<p>原文和译文里都能划。问过的存下来，再看不会重复提问。</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/code-zh-CN.webp" alt="点击 Code 标签旁的箭头，跳到原文里说到代码的那句话">
+<h3>有没有开源，标签直接告诉你</h3>
+<p>自动标出公开的代码和数据集、CCF 和 CORE 级别、会议和年份。点标签还能筛选整个文献库。</p>
 </td>
 </tr>
 </table>
 
-<img src="docs/images/library-zh-CN.webp" alt="知识库图谱：按文件夹分区，连线表示引用关系">
+<img src="docs/images/library-zh-CN.webp" alt="知识库图谱：论文按文件夹分区，连线表示引用关系">
 
-### 读过的论文，自己连成一张图
-
-- **文献库**：多级文件夹，拖动整理，下次打开直接显示存下的译文。
-- **自动标签**：CCF 和 CORE 级别、会议缩写加年份（`NeurIPS'17`）、有没有公开代码和数据集。点标签筛选，点 `Code`、`Dataset` 旁边的箭头跳到原文里提到它的那句话。
-- **知识库**：论文之间的引用、共同引用和概念，在图谱里一起看。
-- **不怕丢**：删除先进回收站；可以自动备份到你的云盘文件夹，也能导出成一篇一个 Markdown 文件。
+<p align="center"><b>读过的论文自己连成一张图。</b>谁引用了谁、哪些概念反复出现，一眼看清。<br>支持多级文件夹、标签、笔记、回收站、云盘备份，也能导出成 Markdown。</p>
 
 <table>
 <tr>
-<td width="46%" valign="top"><img src="docs/images/usage-zh-CN.webp" alt="用量分析：总数、每天的柱状图和各模型占比"></td>
-<td width="54%" valign="middle">
-<h3>花了多少 token，清清楚楚</h3>
-按天、按模型、按用途、按论文拆开看。数字来自各家程序和接口自己的报告，没有给出的才估算，并且会标明。
-<br><br>
-<h3>用你已经有的模型</h3>
-Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。也可以接 DeepSeek、OpenRouter、Ollama，或任何兼容 OpenAI 的接口。看论文时点模型名就能换。
+<td width="50%" valign="top">
+<img src="docs/images/models-zh-CN.webp" alt="设置页：Claude Code、ChatGPT、Antigravity 都已登录，另有 OpenAI 兼容接口">
+<h3>四种模型来源，随时换</h3>
+<p>看论文时点工具栏上的模型名就能换，译好的部分不动，没译的用新模型。</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/usage-zh-CN.webp" alt="用量分析：总数和每天的柱状图">
+<h3>花了多少，清清楚楚</h3>
+<p>按天、模型、用途和论文看 token。例如上面这篇 23 页的论文，用 Claude Sonnet 全文译完约 5.6 万 token。</p>
 </td>
 </tr>
 </table>
 
-<br>
+## 支持哪些论文
+
+下面 17 个来源都用真实论文测过（2026 年 12 月）：
+
+| 类型 | 来源 |
+| --- | --- |
+| **网页全文** | arXiv（HTML 版）、ar5iv、Nature 系列、Springer、BMC、PLOS、Frontiers、PubMed Central、Distill |
+| **PDF** | arXiv、ACL Anthology、CVF（CVPR、ICCV）、NeurIPS、PMLR（ICML、AISTATS）、USENIX、JMLR、IJCAI、NDSS |
+| **出版社在线阅读页** | IEEE Xplore、ACM、Wiley 做过专门适配，需要你自己有访问权限 |
+| **电脑里的 PDF** | 用 Chrome 打开就能译 |
+
+**不在表里的也可以试。** Refract 不是只认几个网站：能在 Chrome 里打开的 PDF，或者有摘要和参考文献的论文网页，一般都能译。
+
+在 arXiv 这类**摘要页**上点图标，译的是摘要；要译全文，先打开 PDF 或 HTML 版。
 
 ## 快速开始
 
@@ -85,13 +122,31 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 | --- | --- | --- |
 | **Claude Code** | Claude 套餐 | macOS |
 | **ChatGPT**（Codex） | ChatGPT 套餐 | macOS |
-| **Antigravity** | Google 账号，[注意使用条款](docs/guide.md#选择翻译模型) | macOS |
-| **OpenAI 兼容接口** | 接口地址和 API key | 不限 |
+| **Gemini**（Antigravity） | Google 账号，[注意使用条款](docs/guide.md#选择翻译模型) | macOS |
+| **OpenAI 标准接口** | 接口地址和 API key | 不限 |
 
-打开一篇论文，点工具栏上的 Refract 图标，就开始了。可以先拿 [这篇](https://arxiv.org/abs/2403.03507) 试试。
+打开[这篇论文](https://arxiv.org/pdf/2403.03507)，点工具栏上的 Refract 图标试试。
 
 <details>
-<summary><b>用本机的 Claude、ChatGPT 或 Antigravity，要多做一步（用 API key 的可以跳过）</b></summary>
+<summary><b>让 AI Agent 帮你装（复制这段话给 Claude Code、Codex 等）</b></summary>
+
+<br>
+
+```text
+帮我在这台电脑上安装 Chrome 插件 Refract：https://github.com/z3roll/refract
+
+请按顺序做，每一步做完告诉我结果：
+1. 从 https://github.com/z3roll/refract/releases/latest 下载最新的 refract-版本号.zip，把里面的内容放到 ~/Refract，让 ~/Refract/extension 存在。如果 ~/Refract 已经有了，就是更新：直接覆盖同名文件，不要删除别的东西。
+2. 如果是 macOS，问我想用哪种模型。想用已有的 Claude、ChatGPT 或 Antigravity 套餐，就先读一遍 ~/Refract/native-host/install.sh，用一两句话告诉我它会做什么，我同意后再运行它，不要用 sudo。用 API key 的跳过这一步。
+3. Chrome 只允许我自己加载插件，所以请带我做：打开 chrome://extensions，打开“开发者模式”，点“加载已解压的扩展程序”，选 extension 文件夹（把完整路径告诉我）。如果是更新，就让我点 Refract 卡片上的圆形箭头。千万不要让我先移除插件，那样会清空文献库。
+4. 提醒我在自动打开的设置页里选模型。登录和填 API key 都由我自己做，不要让我把密码或 key 发给你。
+5. 让我打开 https://arxiv.org/pdf/2403.03507 ，点一下 Refract 图标，确认能翻译。
+```
+
+</details>
+
+<details>
+<summary><b>用本机的 Claude、ChatGPT 或 Gemini，要多装一个连接程序（用 API key 的可以跳过）</b></summary>
 
 <br>
 
@@ -120,11 +175,11 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 
 <br>
 
-用新版的文件覆盖原来的文件夹，在 `chrome://extensions` 里点 Refract 卡片上的圆形箭头，再刷新已打开的论文。文献库和设置都会留着。不要先移除插件，移除会清空本机的文献库。
+Chrome 只会自动更新从应用商店装的插件，Refract 现在还要自己更新：用新版的文件覆盖原来的文件夹，在 `chrome://extensions` 里点 Refract 卡片上的圆形箭头，再刷新已打开的论文。文献库和设置都会留着。
+
+不要先移除插件，移除会清空本机的文献库。
 
 </details>
-
-<br>
 
 ## 怎么用
 
@@ -135,14 +190,12 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 | 弄懂一句话 | 选中它 |
 | 了解一篇引用 | 鼠标停上去看简介，点一下看介绍和引用理由 |
 | 收藏一篇引用 | 点“添加到文献库”，选文件夹。打开后点“译文”才开始翻译 |
-| 看一位作者 | 点作者名：单位、引用数、代表作、主页 |
+| 看一位作者 | 点作者名 |
 | 换模型 | 点工具栏上的模型名 |
 | 找一篇读过的 | 左侧文献库，搜标题、标签或概念，`SIGIR 2023` 和 `SIGIR'23` 都认 |
 | 打开知识库 | 在非论文页面点图标 |
 
-更多细节，例如备份、换电脑、回收站和标签规则，见[详细说明](docs/guide.md)。
-
-<br>
+备份、换电脑、回收站和标签规则，见[详细说明](docs/guide.md)。
 
 ## 隐私
 
@@ -156,10 +209,12 @@ Claude、ChatGPT 和 Antigravity 的套餐可以直接用，不需要 API key。
 
 - 扫描版 PDF 没有文字层，翻译不了。
 - 图片里的文字、伪代码和 PDF 表格保留原文。
-- 本机的三种来源和自动备份目前只支持 macOS，其他系统请用 API。
+- 本机的三家套餐和自动备份目前只支持 macOS，其他系统请用 API。
 
-## 致谢
+## 许可证和致谢
 
-PDF 解析使用 [PDF.js](https://mozilla.github.io/pdf.js/)。会议级别整理自 [CCF 推荐目录](https://www.ccf.org.cn/)、[CCFrank4dblp](https://github.com/WenyanLiu/CCFrank4dblp)、[ICORE](https://portal.core.edu.au/conf-ranks/) 和 [ccfddl](https://ccfddl.com/)。论文信息来自 [OpenAlex](https://openalex.org/)、[Semantic Scholar](https://www.semanticscholar.org/)、[Crossref](https://www.crossref.org/) 和 [arXiv](https://arxiv.org/)。各自的许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+代码以 [MIT 许可证](LICENSE)开源，第三方内容各自的许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
-<sub>截图里的论文是 <a href="https://arxiv.org/abs/2403.03507">GaLore</a>（Zhao 等，CC BY 4.0），译文由 Claude 生成。文献库和用量是示例数据。</sub>
+PDF 解析使用 [PDF.js](https://mozilla.github.io/pdf.js/)。会议级别整理自 [CCF 推荐目录](https://www.ccf.org.cn/)、[CCFrank4dblp](https://github.com/WenyanLiu/CCFrank4dblp)、[ICORE](https://portal.core.edu.au/conf-ranks/) 和 [ccfddl](https://ccfddl.com/)。论文信息来自 [OpenAlex](https://openalex.org/)、[Semantic Scholar](https://www.semanticscholar.org/)、[Crossref](https://www.crossref.org/) 和 [arXiv](https://arxiv.org/)。
+
+<sub>截图里的论文是 <a href="https://arxiv.org/abs/2403.03507">GaLore</a>（Zhao 等，CC BY 4.0），译文由 Claude 生成。文献库、用量和登录状态是示例。Claude、ChatGPT、Gemini 是各自公司的商标，Refract 和它们没有从属关系。</sub>

@@ -54,7 +54,8 @@ export async function fetchInTab(tabId, urls) {
 /** 插件自己能不能直接下载 */
 export async function reachable(url) {
   try {
-    const res = await fetch(url, { credentials: 'include', headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(8000) });
+    // 不进缓存：有的网站会让浏览器把这一小段当成整个文件存下，之后下载到的就是残缺的
+    const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) return false;
     const reader = res.body.getReader();
     const { value } = await reader.read();

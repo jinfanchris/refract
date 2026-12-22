@@ -427,7 +427,7 @@
   "浏览器插件不能直接运行本机的程序，需要一个很小的连接程序，每台电脑装一次。": "Extensions can't run local programs, so a small connector is needed. Install it once per computer.",
   "打开“终端”（按 ⌘ 空格，输入“终端”，回车），粘贴下面这行，再按回车。装好后这里会自动更新。": "Open Terminal (press ⌘ Space, type “Terminal”, press Return), paste this line and press Return. This page updates when it's done.",
   "复制命令": "Copy command",
-  "不用管在哪个文件夹，也不需要管理员密码。连不上 GitHub 时，可以在访达里双击插件文件夹里的“安装连接程序.command”。": "It works from any folder and needs no admin password. If GitHub isn't reachable, double-click “安装连接程序.command” in the extension's folder in Finder.",
+  "不用管在哪个文件夹，也不需要管理员密码。连不上 GitHub 时，在终端里输入 bash 和一个空格，把插件文件夹里的 native-host/install.sh 拖进去，再按回车。": "It works from any folder and needs no admin password. If GitHub isn't reachable, type bash and a space in Terminal, drag native-host/install.sh from the extension's folder into it, and press Return.",
   "连接程序目前只支持 macOS。这台电脑请选上面的“OpenAI 兼容接口”。": "The connector only supports macOS. On this computer, choose “OpenAI-compatible API” above.",
   "安装": "Install",
   "没有在这台电脑上找到它。点下面的按钮会打开“终端”，运行官方的安装命令，装好后接着让你登录。": "It wasn't found on this computer. The button below opens Terminal and runs the official install command, then helps you sign in.",

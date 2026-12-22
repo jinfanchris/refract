@@ -59,11 +59,18 @@ async function open() {
   if (!new TextDecoder('latin1').decode(new Uint8Array(data, 0, Math.min(1024, data.byteLength))).includes('%PDF-')) {
     return fail(T`这个地址返回的不是 PDF。`, true);
   }
+  const read = (bytes) => pdfjs.getDocument({
+    data: bytes, fontExtraProperties: true, isEvalSupported: false,
+    cMapUrl: `${LIB}cmaps/`, standardFontDataUrl: `${LIB}standard_fonts/`, wasmUrl: `${LIB}wasm/`, iccUrl: `${LIB}iccs/`,
+  }).promise;
   try {
-    doc = await pdfjs.getDocument({
-      data, fontExtraProperties: true, isEvalSupported: false,
-      cMapUrl: `${LIB}cmaps/`, standardFontDataUrl: `${LIB}standard_fonts/`, wasmUrl: `${LIB}wasm/`, iccUrl: `${LIB}iccs/`,
-    }).promise;
+    doc = await read(data).catch(async (e) => {
+      // 可能是浏览器缓存里的文件不完整：绕过缓存重新下载一次
+      if (e.name === 'PasswordException' || !/^https?:/.test(source)) throw e;
+      const res = await fetch(source, { cache: 'reload', credentials: 'include' }).catch(() => null);
+      if (!res?.ok) throw e;
+      return read(await res.arrayBuffer());
+    });
   } catch (e) {
     return fail(e.name === 'PasswordException' ? T`这个 PDF 有密码保护，暂时打不开。` : T`PDF 打不开：${e.message}`);
   }
