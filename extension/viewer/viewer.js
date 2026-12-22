@@ -395,7 +395,8 @@ function textNodes(root) {
 let findNames = null;
 let people = []; // 论文库给的作者名单
 let self = null; // 正在读的这一篇
-const textNames = (p) => (p.index === 0 && findNames ? textHits(p, findNames) : []);
+let front = 0; // 正文从第几页开始；USENIX 的第一页是封面，作者在封面和下一页都有
+const textNames = (p) => (p.index <= front && findNames ? textHits(p, findNames) : []);
 const textCites = (p) => (refs.length ? textHits(p, findCites) : []);
 
 // 在原文文字层里找，返回每处命中的位置，单位 pt
@@ -484,6 +485,14 @@ function currentPage() {
   let index = 0;
   for (const p of pages) if (p.el.offsetTop <= mid) index = p.index;
   return index;
+}
+/** 按需翻译：现在看得到的页，加上后面紧接着有字的一页 */
+function pagesNeeded() {
+  const top = main.scrollTop;
+  const on = new Set(pages.filter((p) => p.el.offsetTop < top + main.clientHeight - 40 && p.el.offsetTop + p.h * scale > top + 40).map((p) => p.index));
+  const next = Math.min(...segments.flatMap((s) => s.parts.map((x) => x.page)).filter((n) => n > currentPage()));
+  on.add(next);
+  return (s) => s.parts.some((x) => on.has(x.page));
 }
 let nudging;
 main.addEventListener('scroll', () => {
@@ -869,7 +878,8 @@ function startSide(paper) {
   PT.watchSelection({ root: main, signal: side.abort.signal, enabled: () => config.explain, onSelect: explainSelection });
 }
 
-function markAuthors(ref) {
+/** onCover 是封面上写着的作者：论文库没有收录、或者现在查不了时也能点 */
+function markAuthors(ref, onCover) {
   self = ref;
   if (!ref.title && !ref.arxiv) return;
   main.addEventListener('click', (e) => {
@@ -878,11 +888,12 @@ function markAuthors(ref) {
     e.preventDefault();
     if (getSelection().isCollapsed) side.openAuthor(a.dataset.name, ref, a);
   });
-  PT.api('authors', { ref }).then((names) => {
-    people = names;
-    findNames = PT.nameFinder(names);
-    if (pages[0].rendered) addLinks(pages[0]);
-  }, () => {});
+  const use = (names) => {
+    people = [...names, ...onCover.filter((n) => !PT.whoIs(names, n))];
+    findNames = PT.nameFinder(people);
+    pages.slice(0, front + 1).filter((p) => p.rendered).forEach(addLinks);
+  };
+  PT.api('authors', { ref }).then(use, () => use([]));
 }
 
 // ---------- 翻译 ----------
@@ -890,24 +901,29 @@ function markAuthors(ref) {
 function showState() {
   const d = PT.describe(job);
   $('status').textContent = d.text;
-  $('status').title = d.text;
+  showProgress(job);
   $('status').classList.toggle('bad', job.state === 'error');
   $('progress').style.width = `${d.pct}%`;
   $('action').hidden = !d.action;
   $('action').textContent = PT.actionLabel(job, d.action);
   $('action').onclick = () => {
     if (d.action === 'pause') job.pause();
-    else if (d.action === 'all') job.translateAll();
     else if (d.action === 'redo') redo();
     else if (job.untouched) chooseView(true);
     else job.start();
   };
   if (job.untouched && translatedView) setView(false);
+  $('range').hidden = false;
+  PT.showRange($('range'), job);
   const m = PT.modelLabel(job);
   $('model').hidden = false;
   $('model').querySelector('span').textContent = m.text;
   $('model').title = m.title;
 }
+document.head.append(PT.el('style', '', PT.TIP_CSS));
+const showProgress = PT.progressTip(document.querySelector('header'), $('status'));
+$('range').innerHTML = PT.rangeSwitch();
+$('range').onclick = (e) => e.target.dataset.range && job && PT.chooseRange(job, e.target.dataset.range);
 const redo = () => (location.search = `?fresh=1&file=${file}`);
 const models = PT.modelMenu({ onPick: (c) => job.setModel(c), redo: () => job.reused.length > 0, onRedo: redo });
 $('model').append(PT.icon('down', 14));
@@ -928,14 +944,15 @@ async function translate() {
     $('status').textContent = T`正在分析版面 ${p.index + 1}/${pages.length}`;
     data.push(await PT.extractPage(p.page, pdfjs.OPS));
   }
-  const found = PT.analyze(data);
+  const found = PT.analyze(data, source);
   const { title, abstract } = found;
   segments = found.segments;
   refs = found.refs.map((r, id) => ({ ...PT.parseReference(r.text), ...r, id }));
   findCites = PT.citeFinder(refs);
   await readLinkedCites();
   startSide({ title, abstract });
-  markAuthors({ title, raw: title, doi, arxiv: PT.arxivId(source) || found.arxiv });
+  front = found.front;
+  markAuthors({ title, raw: title, doi, arxiv: PT.arxivId(source) || found.arxiv }, found.people);
   near.forEach(addLinks);
   if (title) {
     $('name').textContent = title;
@@ -952,6 +969,8 @@ async function translate() {
     links: pages.flatMap((p) => p.annotations || []).map((a) => a.url).filter(Boolean),
   });
   library.onSpot = (label, url) => jumpToSpot(found.blocks, [open.where[label], url]);
+  const signals = { head: found.head, open };
+  library.signals = { ...signals, doi, arxiv: found.arxiv };
   job = new PT.Job({
     segments,
     context: { title, abstract },
@@ -961,8 +980,11 @@ async function translate() {
       const y = pages[part.page].el.offsetTop + part.top * scale - main.scrollTop;
       return y < -50 ? main.clientHeight - 2 * y : y;
     },
+    needs: pagesNeeded,
+    pageOf: (s) => [...new Set(s.parts.map((x) => x.page + 1))],
+    pageCount: pages.length,
     mode,
-    signals: { head: found.head, open },
+    signals,
     paper: { url: source, title, doi, arxiv: found.arxiv, format: 'pdf', refs: refs.map((r) => r.title) },
     onSegment: place,
     onState: showState,

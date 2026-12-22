@@ -37,7 +37,7 @@
 - **Click a citation.** See what that paper is about and why it's cited right here, without scrolling to [27] or opening a search tab.
 - **Click an author.** Affiliation, citations, h-index, top papers, homepage and Google Scholar.
 - **Finds code and data for you.** Papers with public code or datasets are labelled, and one click takes you to the sentence that says so. Venue, CCF and CORE ranks come along too.
-- **Easy on tokens.** Refract translates as you read and leaves the rest until you get there. Want it all? Click “Translate all”. Nothing is ever translated twice.
+- **Easy on tokens.** Refract translates the page you're on, gets the next one ready and leaves the rest until you get there. Want it all? Switch to “Full” in the toolbar. Nothing is ever translated twice.
 - **Cloud sync.** Pick a cloud folder (iCloud, Google Drive, OneDrive or Dropbox) and your papers, translations, notes and labels are saved there automatically, so every computer sees the same library. macOS for now.
 - **Your data stays yours.** Export the whole library as a zip with one Markdown file per paper, readable without the extension, and import it on another computer.
 
@@ -186,9 +186,9 @@ Don't remove the extension first: removing it deletes the local library.
 
 | To | Do this |
 | --- | --- |
-| Translate a paper | Open its PDF or full-text HTML and click the icon |
-| Translate the whole paper at once | Click “Translate all” in the toolbar, or change the setting |
-| Switch between original and translation | Click the icon again, or use the toolbar switch |
+| Translate a paper | Open its PDF or full-text HTML and click the icon. The translation opens in a new tab |
+| Translate the whole paper at once | Switch the toolbar from “On demand” to “Full” |
+| Switch between original and translation | Click the icon again on the translated page, or use the toolbar switch |
 | Understand a sentence | Select it |
 | Check a citation | Hover for a summary, click for an introduction and the reason it's cited |
 | Save a citation | Click "Add to library" and choose a folder. It's translated only when you open it and click "Translation" |

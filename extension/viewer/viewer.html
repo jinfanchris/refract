@@ -20,6 +20,7 @@
       <button type="button" id="explain" class="switch" role="switch" aria-checked="false" title="选中文字后，在右侧结合上下文解释">划词解释<i></i></button>
       <button type="button" id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" hidden><span></span></button>
     </div>
+    <div class="part" id="range" hidden></div>
     <div class="part"><div class="seg" id="view" role="group" aria-label="显示"><button type="button" data-view="translated" aria-pressed="true">译文</button><button type="button" data-view="original" aria-pressed="false">原文</button></div></div>
     <div class="part"><button type="button" id="more" class="icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"></button></div>
   </header>
@@ -37,10 +38,12 @@
   <script src="../lib/signals.js"></script>
   <script src="../content/ui.js"></script>
   <script src="../content/menus.js"></script>
+  <script src="../content/folders.js"></script>
   <script src="../content/panel.js"></script>
   <script src="../content/side.js"></script>
   <script src="../content/labels.js"></script>
   <script src="../content/library.js"></script>
+  <script src="../lib/sources.js"></script>
   <script src="layout.js"></script>
   <script src="typeset.js"></script>
   <script type="module" src="viewer.js"></script>

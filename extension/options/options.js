@@ -314,7 +314,7 @@ $('kb').onclick = () => api('openKb');
 async function showBin() {
   const { items, error } = await api('trash');
   const size = items.reduce((n, x) => n + (x.size || 0), 0);
-  $('bin-note').textContent = `${items.length ? T`${items.length} 篇，约 ${PT.formatSize(size)}。恢复后回到原来的文件夹。` : T`空的。删掉的论文会先放在这里。`}${error ? ` ${T`云盘里的读不到：${error}`}` : ''}`;
+  $('bin-note').textContent = `${items.length ? T`${items.length} 篇，约 ${PT.formatSize(size)}。恢复后回到原来的文件夹。` : T`空的。删掉的论文会先放在这里。`}${error ? ` ${T`云盘里的暂时读不到，原因见上面的“自动备份”。`}` : ''}`;
   $('bin').hidden = $('bin-restore').hidden = $('bin-clear').hidden = !items.length;
   const act = (name, ids) => async () => {
     say($('file-msg'), '');

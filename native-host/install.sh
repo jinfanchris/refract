@@ -48,22 +48,29 @@ works() {
   "$1" -c 'import sys, ssl, json, threading; sys.exit(sys.version_info < (3, 8))' < /dev/null > /dev/null 2>&1
 }
 
+# 系统自带的 Python（命令行工具里的）放到最后才用：macOS 不许它读写云盘文件夹，也不会弹窗问，自动备份会一直失败
+apple() {
+  case "$1" in /usr/bin/* | /Library/Developer/* | /Applications/Xcode*) return 0 ;; esac
+  return 1
+}
+
 find_python() {
   local py
   [ -n "${REFRACT_OWN_PYTHON:-}" ] && return 1 # 测试用：当作电脑上没有 Python
-  for py in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3; do
+  for py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3; do
     if works "$py"; then echo "$py"; return 0; fi
   done
   # 别处的：虚拟环境可能哪天就删了，取它背后真正的那个
   py="$(command -v python3 || true)"
   if works "$py"; then
     py="$("$py" -c 'import os, sys; print(os.path.realpath(sys.executable))' < /dev/null)"
-    if works "$py"; then echo "$py"; return 0; fi
+    if ! apple "$py" && works "$py"; then echo "$py"; return 0; fi
   fi
   return 1
 }
 
-download_python() { # 放到哪
+WHY_ZH="" WHY_EN="" # 没下载成的原因
+download_python() { # 放到哪。没成就返回 1
   local cpu sha file
   cpu="$(/usr/bin/uname -m)"
   # 在 Apple 芯片上用转译的终端时，uname 会说成 x86_64
@@ -71,16 +78,16 @@ download_python() { # 放到哪
   case "$cpu" in
     arm64) sha="$PYTHON_SHA_arm64"; file="aarch64" ;;
     x86_64) sha="$PYTHON_SHA_x86_64"; file="x86_64" ;;
-    *) fail "不认识这台电脑的处理器 $cpu" "unknown processor $cpu" ;;
+    *) WHY_ZH="不认识这台电脑的处理器 $cpu" WHY_EN="unknown processor $cpu"; return 1 ;;
   esac
-  say "电脑上没有可用的 Python，正在下载一份独立的（约 23 MB）" "No usable Python found. Downloading a private copy (about 23 MB)"
+  say "正在下载一份独立的 Python（约 23 MB）" "Downloading a private copy of Python (about 23 MB)"
   /usr/bin/curl -fL --retry 3 --connect-timeout 20 --progress-bar -o "$1/python.tar.gz" "$PYTHON_URL-$file-apple-darwin-install_only_stripped.tar.gz" < /dev/null \
-    || fail "Python 没有下载下来，请检查网络后再运行一次" "couldn't download Python; check your connection and run this again"
+    || { WHY_ZH="Python 没有下载下来，请检查网络后再运行一次" WHY_EN="couldn't download Python; check your connection and run this again"; return 1; }
   [ "$(/usr/bin/shasum -a 256 "$1/python.tar.gz" | /usr/bin/cut -d' ' -f1)" = "$sha" ] \
-    || fail "下载的 Python 和预期的不一样，已经停下" "the downloaded Python doesn't match its checksum"
+    || { WHY_ZH="下载的 Python 和预期的不一样，已经停下" WHY_EN="the downloaded Python doesn't match its checksum"; return 1; }
   /usr/bin/tar -xzf "$1/python.tar.gz" -C "$1"
   rm -f "$1/python.tar.gz"
-  works "$1/python/bin/python3" || fail "下载的 Python 运行不了" "the downloaded Python doesn't run"
+  works "$1/python/bin/python3" || { WHY_ZH="下载的 Python 运行不了" WHY_EN="the downloaded Python doesn't run"; return 1; }
 }
 
 # 装了哪些 Chromium 浏览器就登记哪些；Chrome 总是登记
@@ -119,9 +126,14 @@ main() {
     :
   elif works "$TARGET/python/bin/python3"; then
     python="$TARGET/python/bin/python3"
-  else
-    download_python "$new"
+  elif download_python "$new"; then
     python="$TARGET/python/bin/python3"
+  elif works /usr/bin/python3; then
+    rm -rf "${new:?}/python" "${new:?}/python.tar.gz"
+    python=/usr/bin/python3
+    say "$WHY_ZH。先用系统自带的 Python：翻译不受影响，但备份到云盘会被 macOS 拒绝。以后再运行一次这条命令就行" "$WHY_EN. Using the system Python for now: translation works, but macOS will block cloud backup. Run this command again later"
+  else
+    fail "$WHY_ZH" "$WHY_EN"
   fi
 
   mkdir -p "$TARGET"

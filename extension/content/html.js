@@ -50,9 +50,10 @@
     return true;
   }
 
+  const source = PT.sourceOf(location.href, document.body.textContent.slice(0, 20000)); // 这个来源哪些话不用翻译
   function worthTranslating(text, parent) {
     const plain = PT.plainText(text);
-    if (count(plain, LETTERS) < 3 || isUrl(plain)) return false;
+    if (count(plain, LETTERS) < 3 || isUrl(plain) || source.drop(plain)) return false;
     // 表格里大多是型号和数字，只翻译成句的说明。
     if (parent.closest('td, th') && count(plain, /\b[a-z]{3,}\b/g) < 4) return false;
     return true;
@@ -473,13 +474,13 @@
     onView: (on) => chooseView(on),
     onAction: (a) => {
       if (a === 'pause') job.pause();
-      else if (a === 'all') job.translateAll();
       else if (a === 'redo') redo();
       else if (job.untouched) chooseView(true);
       else job.start();
     },
     onModel: (anchor) => models.toggle(anchor),
     onMore: (anchor) => more.toggle(anchor),
+    onRange: (range) => job && PT.chooseRange(job, range),
     onExplain: () => {
       explainOn = !explainOn;
       panel.setExplain(explainOn);
@@ -586,13 +587,16 @@
       if (r.bottom < 0) return -r.bottom * 2 + innerHeight;
       return Math.max(0, r.top - innerHeight * 0.5);
     };
+    const signals = pageSignals();
+    library.signals = { ...signals, doi: doiOf(), arxiv: metaOf('citation_arxiv_id') };
     job = new PT.Job({
       segments,
       context,
       config,
       rank,
+      needs: () => (s) => rank(s) <= 2.5 * innerHeight, // 网页没有页：提前译好后面两屏多，差不多就是一页
       mode,
-      signals: pageSignals(),
+      signals,
       paper: { url: here, title: context.title, doi: doiOf(), arxiv: metaOf('citation_arxiv_id'), format: 'html', refs: refs.map((r) => r.title) },
       onSegment: (seg, text) => {
         seg.translation = text;

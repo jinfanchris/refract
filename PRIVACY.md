@@ -13,6 +13,7 @@ Refract has no server of its own and collects no analytics.
 **What is stored**
 
 - Translations, your library, notes, usage records, settings and API keys are stored in Chrome on your computer.
+- Papers you open are kept in a history for 24 hours, on your computer only. You can clear it at any time.
 - If you turn on automatic backup, your library is written to the folder you choose. Settings and API keys are not included.
 - Removing the extension deletes the data stored in Chrome. Backups in your own folder stay until you delete them.
 
@@ -35,6 +36,7 @@ Refract 没有自己的服务器，不收集统计数据。
 **存下什么**
 
 - 译文、文献库、笔记、用量记录、设置和 API key 存在你电脑上的 Chrome 里。
+- 打开过的论文会在浏览记录里保留 24 小时，只存在你的电脑上，可以随时清空。
 - 开启自动备份后，文献库会写进你指定的文件夹，不包括设置和 API key。
 - 移除插件会删除存在 Chrome 里的数据。你自己文件夹里的备份会留着，由你决定删不删。
 

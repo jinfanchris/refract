@@ -64,7 +64,8 @@
       const b = Object.assign(el('button', '', PT.labelText(x)), { type: 'button', title: `${def.full ? `${def.full}\n` : ''}${on ? T`取消筛选` : T`只看 ${def.name}`}`, onclick: () => act.filter(def.id) });
       b.setAttribute('aria-pressed', on);
       box.append(b);
-      if (OPEN.includes(def.id)) {
+      // 手动加的、没有出处的，没有地方可以跳
+      if (OPEN.includes(def.id) && (item.url || (def.id === 'dataset' && !item.own))) {
         const go = Object.assign(el('button', 'jump', PT.icon('jump', 11)), { type: 'button', title: T`跳到文中提到它的地方`, onclick: () => act.spot(p, def.id, item.url) });
         go.setAttribute('aria-label', T`在文中定位 ${def.name}`);
         box.append(go);

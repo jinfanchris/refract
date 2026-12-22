@@ -16,6 +16,7 @@ let selected = null; // { type: 'paper' | 'concept' | 'ref', id }
 let view = 'graph';
 
 const byId = (id) => papers.find((p) => p.id === id);
+const placeOf = (p) => (folders.some((f) => f.id === p.folder) ? p.folder : '');
 const folderName = (p) => folders.find((f) => f.id === p.folder)?.path || T`未分类`;
 const matches = (p) => tree.hit(p);
 const narrowed = () => Boolean(tree.filter || tree.picks.length);
@@ -48,6 +49,7 @@ const tree = new PT.Library({
 // 阅读页那边译完、归类、改文件夹，这里跟着更新
 let timer;
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.recent && !changes.library && !changes.labels) tree.refresh();
   if (!changes.library && !changes.folders && !changes.labels && !changes.settings) return;
   clearTimeout(timer);
   timer = setTimeout(() => {
@@ -114,7 +116,7 @@ function drawConcepts() {
     ? el('div', 'index', ...list.map((c) => el('div', 'entry',
       el('h2', '', button(c.name, () => select('concept', c.id)), el('span', '', T`${c.by.length} 篇`)),
       ...c.by.map((p) => button(PT.paperName(p), () => select('paper', p.id), 'plain')))))
-    : el('div', 'empty', papers.length ? T`还没有概念。点右上角的“提取概念”，会给每篇论文提取几个。` : T`还没有译过论文。`));
+    : el('div', 'empty', papers.length ? T`还没有概念。点右上角的“提取概念”，会给每篇论文提取几个。` : T`文献库里还没有论文。`));
 }
 
 // ---------- 清单 ----------
@@ -129,7 +131,7 @@ function drawTable() {
     return order[1] * (typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : x - y);
   });
   for (const id of picked) if (!byId(id)) picked.delete(id);
-  if (!list.length) return $('table').replaceChildren(el('div', 'empty', papers.length ? T`没有匹配的论文` : T`还没有译过论文。`));
+  if (!list.length) return $('table').replaceChildren(el('div', 'empty', papers.length ? T`没有匹配的论文` : T`文献库里还没有论文。`));
   const redraw = drawTable;
   const check = (checked, onchange, label) => {
     const c = Object.assign(el('input'), { type: 'checkbox', checked, onchange });
@@ -142,10 +144,12 @@ function drawTable() {
     redraw();
   }, T`全选`);
   all.indeterminate = picked.size > 0 && picked.size < list.length;
-  const move = el('select', '', new Option(T`移到文件夹…`, '-'), ...folders.map((f) => new Option(f.path, f.id)), new Option(T`未分类`, ''));
+  const move = button(T`移到文件夹…`, async () => {
+    const ids = [...picked];
+    const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: ids.length > 1 ? T`${ids.length} 篇论文` : PT.paperName(byId(ids[0])), folders, current: placeOf(byId(ids[0])) });
+    if (to) await PT.api('setFolder', { ids, folder: to.id });
+  });
   move.disabled = !picked.size;
-  move.setAttribute('aria-label', T`移到文件夹`);
-  move.onchange = () => PT.api('setFolder', { ids: [...picked], folder: move.value });
   const del = button(T`删除`, async () => {
     const ids = [...picked];
     if (!await PT.confirmDelete(ids.length, ids.length === 1 ? PT.paperName(list.find((p) => p.id === ids[0])) : '')) return;
@@ -213,9 +217,12 @@ function drawDetail() {
   }
   const p = byId(selected.id);
   const open = el('div', 'open', ...[['html', T`打开网页版`], ['pdf', T`打开 PDF`], ['page', T`打开论文主页`]].filter(([k]) => p.formats[k]).map(([k, text]) => button(text, () => PT.api('openPaper', { id: p.id, format: k }))));
-  const folder = el('select', '', ...[...folders, { id: '', path: T`未分类` }].map((f) => new Option(f.path, f.id, false, f.id === (folders.some((x) => x.id === p.folder) ? p.folder : ''))));
-  folder.setAttribute('aria-label', T`文件夹`);
-  folder.onchange = () => PT.api('setFolder', { ids: [p.id], folder: folder.value });
+  const folder = button('', async () => {
+    const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: PT.paperName(p), folders, current: placeOf(p) });
+    if (to && to.id !== placeOf(p)) await PT.api('setFolder', { ids: [p.id], folder: to.id });
+  }, 'place');
+  folder.append(el('span', '', folderName(p)), PT.icon('down', 13));
+  folder.title = T`移到文件夹`;
   const near = related(p.id, rel);
   const notes = Object.assign(el('textarea'), { value: sources[p.id]?.notes || '', placeholder: T`写点笔记，自动保存` });
   notes.setAttribute('aria-label', T`笔记`);

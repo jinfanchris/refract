@@ -2,27 +2,90 @@
 (() => {
   const PT = (globalThis.PT ||= {});
 
-  // 两种工具栏共用的状态文案。
+  // 两种工具栏共用的状态文案：一律是“已译百分之几”，具体译到哪页放在悬浮窗里
   PT.describe = (job) => {
-    const { total, done, failed } = job.counts;
-    const pct = total ? Math.round((done / total) * 100) : 0;
+    const pct = job.percent;
+    const text = T`已译 ${pct}%`;
     switch (job.state) {
       case 'running':
-        if (job.resting) return { text: T`已译 ${done}/${total}，往下看会接着译`, pct, action: 'all' };
-        return { text: T`正在翻译 ${done}/${total}`, pct, action: 'pause' };
+        return { text, pct, action: job.config.range === 'all' ? 'pause' : null }; // 按需译自己会停，不用按钮
       case 'paused':
-        return { text: job.untouched ? T`还没翻译` : job.archive ? T`存档里有 ${done}/${total} 段` : T`已暂停 ${done}/${total}`, pct, action: 'resume' };
+        return { text, pct, action: 'resume' };
       case 'error':
         return { text: job.error.message, pct, action: 'retry' };
       case 'done':
-        return failed
-          ? { text: T`${failed} 段没翻好，保留了原文`, pct, action: 'retry' }
-          : { text: T`已译完`, pct: 100, action: job.reused.length ? 'redo' : null };
+        return { text, pct, action: job.counts.failed ? 'retry' : job.reused.length ? 'redo' : null };
       default:
         return { text: T`准备中`, pct: 0, action: null };
     }
   };
-  PT.actionLabel = (job, action) => ({ pause: T`暂停`, all: T`译完全文`, resume: job.untouched ? T`开始翻译` : job.archive ? T`翻译其余` : T`继续`, retry: T`重试`, redo: T`用 ${PT.modelName(job.config.provider, job.config.model)} 重译` })[action] || '';
+
+  /** 悬浮窗里的内容：[[名称, 内容]…]，只有一项的是单独一行话 */
+  const details = (job) => {
+    if (job.state === 'idle') return [];
+    const { done, part, busy } = job.progress;
+    const { total, failed } = job.counts;
+    const at = (x) => (job.pageOf ? T`第 ${x} 页` : T`${x} 段`);
+    return [
+      ...(job.state === 'error' ? [[job.error.message]] : []),
+      ...(done ? [[T`已译好`, at(done)]] : []),
+      ...(part ? [[T`译了一部分`, at(part)]] : []),
+      ...(busy ? [[T`正在翻译`, at(busy)]] : []),
+      ...(failed ? [[T`没翻好`, T`${failed} 段，保留了原文`]] : []),
+      [T`全文`, job.pageOf ? T`${job.pageCount} 页` : T`${total} 段`],
+      ...(job.config.range === 'seen' && job.state === 'running' ? [[T`往下翻会自动接着译`]] : []),
+    ];
+  };
+
+  PT.TIP_CSS = `
+          .tip { position: absolute; z-index: 9; top: calc(100% + 7px); min-width: 190px; max-width: 320px; padding: 10px 14px; background: #141b33; color: #eaf0ff; border: 1px solid #2a3558; border-radius: 10px; box-shadow: 0 12px 34px rgb(0 0 0 / .35); font-size: 12.5px; line-height: 1.5; white-space: normal; }
+          .tip dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; margin: 0; }
+          .tip dt { color: #93a0c2; white-space: nowrap; }
+          .tip dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+          .tip dd.all { grid-column: 1 / -1; text-align: left; }
+          .tip dd.all:last-child:not(:first-child) { margin-top: 4px; padding-top: 6px; border-top: 1px solid #2a3558; color: #93a0c2; }`;
+
+  /** 鼠标停在进度上（或用键盘移到上面）时，在它下面弹出具体进度。bar 是工具栏，node 是进度文字；返回的函数在进度变化时调用 */
+  PT.progressTip = (bar, node) => {
+    const { el } = PT;
+    const tip = Object.assign(el('div', 'tip'), { hidden: true, id: 'pt-progress-tip' });
+    tip.setAttribute('role', 'tooltip');
+    bar.append(tip);
+    node.setAttribute('aria-describedby', tip.id);
+    let job = null;
+    const draw = () => {
+      const rows = job ? details(job) : [];
+      if (!rows.length) return (tip.hidden = true);
+      const list = el('dl');
+      list.append(...rows.flatMap(([a, b]) => (b === undefined ? [el('dd', 'all', a)] : [el('dt', '', a), el('dd', '', String(b))])));
+      tip.replaceChildren(list);
+      tip.hidden = false;
+      const [r, box] = [node.getBoundingClientRect(), bar.getBoundingClientRect()];
+      tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8)) - box.left}px`;
+      return false;
+    };
+    const hide = () => (tip.hidden = true);
+    node.addEventListener('mouseenter', draw);
+    node.addEventListener('focus', draw);
+    node.addEventListener('mouseleave', hide);
+    node.addEventListener('blur', hide);
+    return (now) => {
+      job = now;
+      node.tabIndex = 0;
+      if (!tip.hidden) draw();
+    };
+  };
+  PT.actionLabel = (job, action) => ({ pause: T`暂停`, resume: job.untouched ? T`开始翻译` : job.archive ? T`翻译其余` : T`继续`, retry: T`重试`, redo: T`用 ${PT.modelName(job.config.provider, job.config.model)} 重译` })[action] || '';
+
+  /** 工具栏上的“按需译 / 译全文” */
+  PT.rangeSwitch = () => `<div class="seg" role="group" aria-label="${T`翻译范围`}"><button type="button" data-range="seen" title="${T`看到哪页译到哪页，提前译好下一页`}">${T`按需译`}</button><button type="button" data-range="all" title="${T`一次译完整篇`}">${T`译全文`}</button></div>`;
+  PT.showRange = (box, job) => box.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.range === job.config.range));
+  /** 两种工具栏共用：这一篇马上改，以后打开的也按这个来 */
+  PT.chooseRange = (job, range) => {
+    if (range === job.config.range) return;
+    job.setRange(range);
+    PT.api('setRange', { range }).catch(() => {});
+  };
 
   /** 模型按钮：写现在选的模型；译文出自别的模型时在提示里说明 */
   PT.modelLabel = (job) => {
@@ -53,7 +116,7 @@
           .seg button[aria-pressed=true] { color: #fff; background: linear-gradient(180deg, #3d66ff, #2447ff); font-weight: 600; }`;
 
   PT.Panel = class {
-    constructor({ onView, onAction, onModel, onMore, onExplain, onClose }) {
+    constructor({ onView, onAction, onModel, onMore, onExplain, onRange, onClose }) {
       this.host = document.createElement('paper-translator-panel');
       const root = this.host.attachShadow({ mode: 'closed' });
       root.innerHTML = `
@@ -64,6 +127,7 @@
           .text.bad { color: var(--danger); }
           .bar { position: absolute; left: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, #2f5bff, #35e0ff); box-shadow: 0 0 10px rgb(53 224 255 / .55); width: 0; transition: width .3s; }
           ${BAR_CSS}
+          ${PT.TIP_CSS}
           ${PT.SWITCH_CSS}
           @media (max-width: 760px) { .name { display: none; } .text { flex: 1; } .switch { display: none !important; } }
           @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
@@ -77,6 +141,7 @@
             <button class="switch" role="switch" aria-checked="false" title="${T`选中文字后，在右侧结合上下文解释`}">${T`划词解释`}<i></i></button>
             <button class="pick" aria-haspopup="dialog" aria-expanded="false"><span></span></button>
           </div>
+          <div class="part range" hidden>${PT.rangeSwitch()}</div>
           <div class="part views" hidden><div class="seg" role="group" aria-label="${T`显示`}"><button data-view="translated">${T`译文`}</button><button data-view="original">${T`原文`}</button></div></div>
           <div class="part">
             <button class="icon more" aria-label="${T`设置`}" title="${T`设置`}" aria-haspopup="dialog" aria-expanded="false"></button>
@@ -84,10 +149,12 @@
           </div>
         </div>`;
       const $ = (s) => root.querySelector(s);
-      this.el = { name: $('.name'), text: $('.text'), bar: $('.bar'), act: $('.act'), tools: $('.tools'), views: $('.views'), pick: $('.pick'), explain: $('.switch'), more: $('.more') };
+      this.el = { name: $('.name'), text: $('.text'), bar: $('.bar'), act: $('.act'), tools: $('.tools'), views: $('.views'), range: $('.range'), pick: $('.pick'), explain: $('.switch'), more: $('.more') };
+      this.showProgress = PT.progressTip($('.root'), this.el.text);
       this.el.pick.append(PT.icon('down', 14));
       this.el.more.append(PT.icon('gear'));
       this.el.views.onclick = (e) => e.target.dataset.view && onView(e.target.dataset.view === 'translated');
+      this.el.range.onclick = (e) => e.target.dataset.range && onRange(e.target.dataset.range);
       this.el.act.onclick = () => onAction(this.action);
       this.el.pick.onclick = () => onModel(this.el.pick);
       this.el.more.onclick = () => onMore(this.el.more);
@@ -111,19 +178,21 @@
 
     message(text) {
       this.el.text.textContent = text;
-      this.el.act.hidden = this.el.tools.hidden = this.el.views.hidden = true;
+      this.el.act.hidden = this.el.tools.hidden = this.el.range.hidden = this.el.views.hidden = true;
     }
 
     update(job) {
       const d = PT.describe(job);
       this.action = d.action;
-      this.el.text.textContent = this.el.text.title = d.text;
+      this.el.text.textContent = d.text;
+      this.showProgress(job);
       this.el.text.classList.toggle('bad', job.state === 'error');
       this.el.bar.style.width = `${d.pct}%`;
       this.el.act.hidden = !d.action;
       this.el.act.textContent = PT.actionLabel(job, d.action);
       const m = PT.modelLabel(job);
-      this.el.tools.hidden = false;
+      this.el.tools.hidden = this.el.range.hidden = false;
+      PT.showRange(this.el.range, job);
       this.el.pick.querySelector('span').textContent = m.text;
       this.el.pick.title = m.title;
       this.el.views.hidden = !job.counts.done && !job.waited; // 一段都没译出来时，没有可切换的内容；等着点“译文”的除外

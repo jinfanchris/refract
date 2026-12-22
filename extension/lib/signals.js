@@ -13,7 +13,11 @@
   const RIGHT = /\b(code|codebase|implementations?|artifacts?|prototype|scripts?|checkpoints?|package|toolkit|source)\b[^.]{0,110}\b(available|avail-? ?able|released?|open[- ]?sourced?|public|provided?|found|hosted|accessible|at)\b[^.]{0,30}$|(代码|源码|实现)[^。]{0,40}(在|见|：|:)[^。]{0,10}$/i;
   const SAID = /\b(our|the|source) (source )?code\b[^.]{0,80}\b(available|released?|open[- ]?sourced?|public)|\bwe\b[^.]{0,30}\b(open[- ]?source|release)\b[^.]{0,60}\b(code|implementation|artifacts?|system|prototype)/i;
 
-  const NEW_DATA = /\bwe\b[^.]{0,40}\b(release|publish|introduce|contribute|open[- ]?source|present|propose)\b(?:(?!\b(?:on|in|with|using|from|for|over|than)\b)[^.]){0,70}\b(datasets?|data sets?|benchmarks?|corpus|corpora|traces)\b|我们[^。]{0,20}(发布|公开(?!可用|可得|可获取|的|数据|基准)|开源(?!的|数据|基准)|提出|贡献)[^。]{0,40}(数据集|基准|语料)/i;
+  // “We release a new dataset”“我们公开了一个数据集”
+  const RELEASED = /\bwe\b[^.]{0,40}\b(release|publish|open[- ]?source)\b(?:(?!\b(?:on|in|with|using|from|for|over|than)\b)[^.:;]){0,70}\b(datasets?|data sets?|benchmarks?|corpus|corpora|traces)\b|我们[^。：；]{0,20}(发布|公开(?!可用|可得|可获取|的|数据|基准)|开源(?!的|数据|基准))[^。：；]{0,40}(数据集|基准|语料)/i;
+  // “We introduce FooQA, a benchmark…”：数据集必须就是提出来的东西。“提出一种方法，用来找出数据集里的…”“本节介绍所用的数据集”都不算
+  const PROPOSED = /\bwe\b[^.]{0,40}\b(introduce|contribute|present|propose)\b(?!\s+the\s+(?:datasets?|data sets?|benchmarks?|traces)\b)(?:(?!\b(?:on|in|with|using|from|for|over|than|to|that|which|whose|where|by|via|methods?|approach(?:es)?|algorithms?|frameworks?|systems?|models?|evaluat\w+|test\w*|conduct\w*|collect\w*|(?<!(?:suite|set|collection|series|pair|family) )of)\b)[^.:;]){0,70}\b(datasets?|data sets?|benchmarks?|corpus|corpora|traces)\b(?!\s+(?:results?|evaluations?|comparisons?|experiments?|statistics|scores?|performance|numbers|used|we use|and (?:baselines?|metrics?|settings?|evaluation|experiment\w*|implementation)))|我们[^。：；]{0,20}(提出|贡献|构建)(?:(?!方法|模型|框架|系统|算法)[^。，：；在]){0,24}(数据集|基准|语料)(?![上中里])/i;
+  const NEW_DATA = { test: (s) => RELEASED.test(s) || PROPOSED.test(s) };
   const OUR_DATA = /\b(our|collected|new) (?:[\w-]+ ){0,3}(datasets?|data sets?|data|benchmarks?|corpus|traces)\b[^.]{0,50}\b(is|are|will be|has been|have been|made)\b[^.]{0,30}\b(available|released|open[- ]?sourced|public)\b|数据集[^。]{0,30}(公开|开源|获取|发布|可在|可从)/i;
   // “Data used in the research are available in the above-mentioned repository”：数据跟着自己的仓库一起放出来
   const DATA_HERE = /\b(data|data ?sets?|traces|benchmarks?)\b[^.]{0,90}\b(is|are|will be|has been|have been|can be)\b[^.]{0,40}\b(available|released|provided|included|shared|deposited|found|accessed|downloaded)\b[^.]{0,70}\b(repository|repo|github|gitlab|zenodo|figshare|above[- ]mentioned|aforementioned|project (?:page|website))\b|数据[^。]{0,40}(仓库|代码库)[^。]{0,16}(获取|获得|下载|找到|提供|公开)/i;
@@ -27,7 +31,9 @@
   /** text 是不含参考文献的正文，links 是页面里的链接。返回 { code: 网址, data: 网址或 true, where: { github, dataset } }，where 是提到它们的那句话 */
   PT.findOpen = ({ text: raw = '', links = [] }) => {
     // 行尾断开的网址和单词先接上
-    const text = raw.replace(/(https?:\/\/)\s+/g, '$1').replace(/((?:github|gitlab|gitee)\.com\/|huggingface\.co\/(?:datasets\/)?)\s+/gi, '$1').replace(/(\p{Ll})- (?=\p{Ll})/gu, '$1');
+    const text = raw.replace(/(https?:\/\/)\s+/g, '$1').replace(/((?:github|gitlab|gitee)\.com\/|huggingface\.co\/(?:datasets\/)?)\s+/gi, '$1').replace(/(\p{Ll})- (?=\p{Ll})/gu, '$1')
+      // 仓库名最后几个字母被挤到下一行：“…/scratc h.”
+      .replace(/(\b(?:github|gitlab|gitee)\.com\/[\w.-]+\/[\w-]{3,})\s(?!(?:it|is|in|on|at|as|an|or|by|to|we|and|for|the|see|too|via|all|now|url)\b)([a-z]{1,3})(?=[.,;)。])/gi, '$1$2');
     const spots = (re) => {
       const out = [];
       for (const m of text.matchAll(re)) out.push({ url: tidy(m[0]), at: m.index, end: m.index + m[0].length });
@@ -81,7 +87,7 @@
     });
     // 说到数据集的那句话里写着仓库地址，就用它
     const inRepo = said.flatMap((s) => [...s.matchAll(CODE)]).map((m) => tidy(m[0]))[0] || '';
-    const claim = said[0] || text.match(NEW_DATA)?.[0] || '';
+    const claim = said[0] || (text.match(RELEASED) || text.match(PROPOSED))?.[0] || '';
     // 标签是从译文里认出来的，或者以前的规则认的：原文里没有完全对上的句子，就退一步找说到数据、代码在哪的那句
     const nearest = (what) => lines.find((s) => s.length < 600 && new RegExp(`\\b(${what})\\b[^.]{0,120}\\b(available|released|provided|shared|downloaded|open[- ]?sourced?)\\b`, 'i').test(flat(s)))?.trim().slice(0, 300) || '';
     return {

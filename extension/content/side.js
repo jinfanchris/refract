@@ -84,15 +84,6 @@
     .hint { margin: 6px 2px 0; color: var(--dim); font-size: 12px; line-height: 1.5; }
     .hint.error { color: var(--danger); }
     .hint:empty { display: none; }
-    .folders { position: absolute; z-index: 2; top: calc(100% + 6px); left: 0; right: 0; display: flex; flex-direction: column; max-height: 320px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgb(0 0 0 / .2); font-size: 13px; }
-    .folders .note { margin: 0; padding: 5px 9px 6px; color: var(--dim); font-size: 12px; }
-    .folders .list { overflow: auto; overscroll-behavior: contain; }
-    .folders button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px 6px calc(9px + var(--depth, 0) * 16px); text-align: left; }
-    .folders button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .folders button svg { flex: none; color: var(--dim); }
-    .folders button[aria-current] { font-weight: 600; }
-    .folders button[aria-current] svg:last-child { color: var(--accent); }
-    .folders input { width: 100%; margin-top: 6px; padding: 6px 9px; font: inherit; color: inherit; background: var(--quote); border: 1px solid transparent; border-radius: 8px; }
     .cited section { margin-top: 20px; }
     .cited section h3 { margin: 0 0 6px; color: var(--fg); font-size: 13.5px; font-weight: 650; }
     .cited section p:last-child { margin-bottom: 0; }
@@ -154,9 +145,6 @@
       close.setAttribute('aria-label', T`关闭边栏`);
       this.side = el('aside', 'side', el('div', 'head', this.heading, close), this.body);
       this.side.setAttribute('aria-label', T`论文阅读边栏`);
-      this.side.addEventListener('click', (e) => {
-        if (this.folders && !e.composedPath().includes(this.folders.parentNode)) this.folders.hidden = true;
-      });
       this.side.hidden = true;
       root.append(this.side, this.card);
       shadow.append(el('style', '', CSS), root);
@@ -166,7 +154,6 @@
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if (!this.card.hidden) this.#hide();
-        else if (this.folders && !this.folders.hidden) this.folders.hidden = true;
         else this.close();
       }, { signal: this.abort.signal });
       addEventListener('scroll', () => this.#hide(), { capture: true, passive: true, signal: this.abort.signal });
@@ -383,13 +370,12 @@
     /** 没加过：按钮，点开选文件夹；加过了：显示在哪，可以换文件夹、打开 */
     #save(box, s, paper, abstract) {
       const hint = el('p', 'hint');
-      const menu = (this.folders = el('div', 'folders'));
-      menu.hidden = true;
-      const put = async (folder) => {
-        menu.hidden = true;
+      const choose = async () => {
+        const to = await PT.pickFolder({ title: s.saved ? T`移到文件夹` : T`添加到文献库`, ok: s.saved ? T`移动` : T`添加`, what: s.saved ? s.saved.title : paper.title, folders: s.folders, current: s.saved ? s.saved.folder : s.lastFolder });
+        if (!to || (s.saved && to.id === s.saved.folder)) return;
         try {
-          if (s.saved) await PT.api('setFolder', { ids: [s.saved.id], folder });
-          else await PT.api('addRef', { paper, folder, abstract });
+          if (s.saved) await PT.api('setFolder', { ids: [s.saved.id], folder: to.id });
+          else await PT.api('addRef', { paper, folder: to.id, abstract });
           const next = await PT.api('refState', { paper });
           if (box.isConnected) this.#save(box, next, paper, abstract);
         } catch (e) {
@@ -397,28 +383,8 @@
           hint.textContent = e.message;
         }
       };
-      const choice = (f) => {
-        const here = s.saved?.folder === f.id;
-        const b = Object.assign(el('button', '', PT.icon('shelf', 14), el('span', '', f.name), here ? PT.icon('check', 14) : ''), { type: 'button', onclick: () => (here ? (menu.hidden = true) : put(f.id)) });
-        b.style.setProperty('--depth', f.depth);
-        if (here) b.setAttribute('aria-current', 'true');
-        return b;
-      };
-      const name = Object.assign(el('input'), { placeholder: T`新建文件夹，按回车放进去`, maxLength: 40 });
-      name.setAttribute('aria-label', T`新建文件夹`);
-      name.onkeydown = async (e) => {
-        e.stopPropagation(); // 网页自己的快捷键不要抢走输入
-        if (e.isComposing) return;
-        if (e.key === 'Escape') menu.hidden = true;
-        if (e.key === 'Enter' && name.value.trim()) put(await PT.api('addFolder', { name: name.value }));
-      };
-      menu.append(el('p', 'note', s.saved ? T`换到哪个文件夹` : T`放进哪个文件夹（只添加，不翻译）`), el('div', 'list', ...[{ id: '', name: T`未分类`, depth: 0 }, ...s.folders].map(choice)), name);
-      const toggle = (b) => Object.assign(b, { type: 'button', onclick: () => {
-        menu.hidden = !menu.hidden;
-        b.setAttribute('aria-expanded', !menu.hidden);
-      } });
       if (s.saved) {
-        const where = toggle(el('button', 'where', el('span', '', s.saved.path || T`未分类`), PT.icon('down', 13)));
+        const where = Object.assign(el('button', 'where', el('span', '', s.saved.path || T`未分类`), PT.icon('down', 13)), { type: 'button', onclick: choose });
         where.title = T`在文献库里的位置，点这里换文件夹`;
         const open = Object.assign(el('button', 'go', T`打开`), { type: 'button', title: T`在新标签页打开`, onclick: () => PT.api('openPaper', { id: s.saved.id, newTab: true }) });
         if (!s.saved.done) {
@@ -428,12 +394,12 @@
             search: T`没有查到它的网址，打开时会在 Google Scholar 搜索。`,
           }[s.opens];
         }
-        return box.replaceChildren(el('div', 'in', PT.icon('check', 16), where, open), menu, hint);
+        return box.replaceChildren(el('div', 'in', PT.icon('check', 16), where, open), hint);
       }
-      const add = toggle(el('button', 'add', PT.icon('plus', 15), s.can ? T`添加到文献库` : T`这条参考文献没有认出标题`));
+      const add = Object.assign(el('button', 'add', PT.icon('plus', 15), s.can ? T`添加到文献库` : T`这条参考文献没有认出标题`), { type: 'button', onclick: choose });
       add.disabled = !s.can;
-      add.setAttribute('aria-haspopup', 'true');
-      box.replaceChildren(add, menu, hint);
+      add.setAttribute('aria-haspopup', 'dialog');
+      box.replaceChildren(add, hint);
     }
 
     // ---------- 作者 ----------

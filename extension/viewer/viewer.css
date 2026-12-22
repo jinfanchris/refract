@@ -35,7 +35,7 @@ header .switch { display: inline-flex; align-items: center; gap: 6px; }
 header button:disabled { opacity: .45; cursor: default; }
 #zoom-fit { min-width: 50px; text-align: center; font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-@media (max-width: 980px) { .zoom { display: none; } }
+@media (max-width: 1180px) { .zoom { display: none; } }
 @media (max-width: 760px) { .name, .pages, .switch { display: none !important; } .status { flex: 1; } }
 
 /* 给左右两边让出位置，宽度和 ui.js 里的一致 */

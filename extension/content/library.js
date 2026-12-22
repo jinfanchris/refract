@@ -15,9 +15,13 @@
   const CSS = () => `${PT.BASE_CSS}${PT.LABEL_CSS}${PT.LABEL_SHEET_CSS}
     .shelf { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--width); display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
     .head { flex: none; display: flex; align-items: center; height: 44px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
-    .head b { flex: 1; font-size: 14px; }
-    .head button { display: inline-flex; padding: 6px; color: var(--dim); }
-    .head button:hover { color: var(--fg); }
+    .head > button { display: inline-flex; flex: none; padding: 6px; color: var(--dim); }
+    .head > button:hover { color: var(--fg); }
+    .views { flex: 1; min-width: 0; display: flex; align-self: stretch; gap: 14px; }
+    .views button { position: relative; padding: 0; border-radius: 0; color: var(--dim); font-size: 14px; white-space: nowrap; }
+    .views button:hover { background: none; color: var(--fg); }
+    .views [aria-selected=true] { color: var(--fg); font-weight: 600; }
+    .views [aria-selected=true]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
     .tab { position: fixed; left: 0; top: calc(var(--top) + 90px); writing-mode: vertical-rl; letter-spacing: 2px; padding: 12px 6px; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; box-shadow: 0 2px 10px rgb(0 0 0 / .1); }
     input { font: inherit; color: var(--fg); background: var(--quote); border: 1px solid transparent; border-radius: 7px; padding: 6px 10px; }
     input:focus { outline: none; border-color: var(--accent); }
@@ -76,6 +80,13 @@
     .paper > button.name { display: block; width: 100%; padding: 0 22px 0 0; text-align: left; border-radius: 0; }
     .paper > button.name:hover { background: none; }
     .paper .labels { margin: 5px 22px 0 0; } /* 右边统一在标题换行的那条边，不伸到“⋯”下面 */
+    .seen { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 22px 0 0; color: var(--dim); font-size: 12px; }
+    .seen button { padding: 1px 0; color: var(--link); white-space: nowrap; }
+    .seen button:hover { background: none; text-decoration: underline; }
+    .tidy.recent { display: flex; align-items: baseline; gap: 12px; padding: 6px 12px 4px 16px; }
+    .tidy.recent span { flex: 1; }
+    .tidy.recent button { flex: none; margin: 0; }
+    .paper.recent { padding-left: 16px; }
     .paper.current { background: var(--quote); box-shadow: inset 3px 0 var(--accent); }
     .paper .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
     .dots { position: absolute; right: 6px; top: 5px; padding: 1px 6px; color: var(--dim); opacity: 0; }
@@ -89,7 +100,6 @@
     .menu button { display: block; width: 100%; padding: 6px 10px; text-align: left; }
     .menu:not(.wide) button.on::before { content: "✓ "; color: var(--accent); font-weight: 700; }
     .menu i { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 3px; vertical-align: -1px; }
-    .menu .note { padding: 6px 10px 2px; color: var(--dim); font-size: 12px; }
     .danger { color: var(--danger); }`;
 
   const caret = () => {
@@ -112,7 +122,7 @@
      * onFilter  搜索的字或选中的标签变化时调用，用 hit(论文) 判断要不要显示
      */
     constructor({ top = 0, open = true, width = PT.LIBRARY_WIDTH, url = '', onLayout, onPick, onFilter }) {
-      Object.assign(this, { url, width, onLayout, onPick, onFilter, papers: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, revealed: null, peek: new Set(), filter: '', picks: [], editing: null });
+      Object.assign(this, { url, width, onLayout, onPick, onFilter, view: 'library', papers: [], recent: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, revealed: null, shown: null, peek: new Set(), filter: '', picks: [], editing: null });
       this.wanted = open;
       this.roomy = true;
       this.forced = false;
@@ -140,10 +150,17 @@
         return b;
       };
       const tags = tool('tag', T`管理标签`, () => PT.openLabels(this));
-      const add = tool('folder', T`新建文件夹`, () => this.#newFolder());
+      this.adder = tool('folder', T`新建文件夹`, () => this.#newFolder());
+      this.views = el('div', 'views', ...[['library', T`文献库`], ['recent', T`浏览记录`]].map(([view, text]) => {
+        const b = Object.assign(el('button', '', text), { type: 'button', onclick: () => this.#look(view) });
+        b.dataset.view = view;
+        b.setAttribute('role', 'tab');
+        return b;
+      }));
+      this.views.setAttribute('role', 'tablist');
       const hide = tool('hide', T`收起文献库`, () => this.#toggle(false));
       const kb = Object.assign(el('button', '', T`打开知识库`), { onclick: () => PT.api('openKb') });
-      this.shelf = el('nav', 'shelf', el('div', 'head', el('b', '', T`文献库`), tags, add, onPick ? '' : hide), this.finder, this.active, this.tree, el('div', 'foot', this.foot, onPick ? '' : kb), this.#edge());
+      this.shelf = el('nav', 'shelf', el('div', 'head', this.views, tags, this.adder, onPick ? '' : hide), this.finder, this.active, this.tree, el('div', 'foot', this.foot, onPick ? '' : kb), this.#edge());
       this.shelf.setAttribute('aria-label', T`文献库`);
       this.tab = Object.assign(el('button', 'tab', T`文献库`), { onclick: () => this.#toggle(true) });
       this.menu = el('div', 'menu');
@@ -162,6 +179,9 @@
       document.addEventListener('keydown', this.onKey, true);
       this.outside = (e) => e.target !== this.host && this.#closeMenu();
       document.addEventListener('mousedown', this.outside);
+      // 在别的标签页里译过、加入过的，切回来时要是最新的
+      this.onBack = () => !document.hidden && this.refresh();
+      document.addEventListener('visibilitychange', this.onBack);
       shadow.append(el('style', '', CSS()), this.root);
       document.documentElement.append(this.host);
       this.#show();
@@ -171,7 +191,7 @@
     // ---------- 宽度 ----------
 
     #setWidth(width) {
-      this.width = Math.round(Math.max(180, Math.min(560, innerWidth * 0.6, width)));
+      this.width = Math.round(Math.max(220, Math.min(560, innerWidth * 0.6, width)));
       this.root.style.setProperty('--width', `${this.width}px`);
       // 页面据此让出位置，见 html.css、viewer.css、kb.css
       document.documentElement.style.setProperty('--pt-library', `${this.width}px`);
@@ -180,7 +200,7 @@
 
     #edge() {
       const edge = this.edge = Object.assign(el('div', 'edge'), { tabIndex: 0, title: T`拖动调整宽度，双击恢复默认` });
-      for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': T`文献库宽度`, 'aria-valuemin': 180, 'aria-valuemax': 560, 'aria-valuenow': this.width })) edge.setAttribute(k, v);
+      for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': T`文献库宽度`, 'aria-valuemin': 220, 'aria-valuemax': 560, 'aria-valuenow': this.width })) edge.setAttribute(k, v);
       const done = () => {
         this.onLayout?.();
         PT.api('setLibraryWidth', { width: this.width });
@@ -221,6 +241,19 @@
       this.tab.hidden = this.visible;
     }
 
+    /** 换到“文献库”或“浏览记录” */
+    #look(view) {
+      this.view = view;
+      this.tree.scrollTop = 0;
+      this.#render();
+      this.refresh(); // 浏览记录会过期，切过来时重新取一遍
+    }
+
+    /** 这一栏里现在列的论文 */
+    get listed() {
+      return this.view === 'recent' ? this.recent.filter((p) => p.until > Date.now()) : this.papers;
+    }
+
     #toggle(open) {
       this.wanted = open;
       this.forced = open && !this.roomy; // 自己点开的，窄一点也给看
@@ -240,7 +273,7 @@
     async refresh(current = this.current) {
       this.current = current;
       const got = await PT.api('library').catch(() => null);
-      if (got) Object.assign(this, got); // papers、folders（按上下级排好）、labels、kinds、bytes（全部缓存占用）
+      if (got) Object.assign(this, got); // papers、recent、folders（按上下级排好）、labels、kinds、bytes（全部缓存占用）
       const now = this.papers.find((p) => p.id === current);
       const found = now && this.revealed !== current;
       if (found) {
@@ -248,6 +281,11 @@
         this.revealed = current;
         this.peek = new Set([this.#placeOf(now)]);
         for (let f = this.folders.find((x) => x.id === now.folder); f; f = this.folders.find((x) => x.id === f.parent)) this.peek.add(f.id);
+      }
+      // 新打开的论文还没进文献库：侧栏直接停在浏览记录，“添加到文献库”就在它下面
+      if (!this.onPick && !now && this.shown !== current && this.recent.some((p) => p.id === current)) {
+        this.shown = current;
+        this.view = 'recent';
       }
       this.#render();
       if (found) this.tree.querySelector('.paper.current')?.scrollIntoView({ block: 'nearest' });
@@ -261,6 +299,7 @@
 
     remove() {
       document.removeEventListener('mousedown', this.outside);
+      document.removeEventListener('visibilitychange', this.onBack);
       document.removeEventListener('keydown', this.onKey, true);
       document.documentElement.style.removeProperty('--pt-library');
       if (!document.documentElement.getAttribute('style')) document.documentElement.removeAttribute('style');
@@ -350,9 +389,13 @@
     #render() {
       this.picks = this.picks.filter((id) => this.labels.some((l) => l.id === id && !l.gone));
       const narrowed = Boolean(this.filter || this.picks.length);
-      const shown = this.papers.filter((p) => this.hit(p));
-      const labelled = this.papers.some((p) => p.labels?.length);
-      this.finder.hidden = this.papers.length < 6 && !labelled && !narrowed;
+      const recent = this.view === 'recent';
+      const listed = this.listed;
+      const shown = listed.filter((p) => this.hit(p));
+      const labelled = listed.some((p) => p.labels?.length);
+      for (const b of this.views.children) b.setAttribute('aria-selected', b.dataset.view === this.view);
+      this.adder.hidden = recent;
+      this.finder.hidden = listed.length < 6 && !labelled && !narrowed;
       this.funnel.hidden = !labelled;
       this.funnel.classList.toggle('has', this.picks.length > 0);
       this.active.hidden = !this.picks.length;
@@ -364,7 +407,15 @@
         return b;
       }), ...(this.picks.length > 1 ? [Object.assign(el('button', 'clear', T`全部清除`), { type: 'button', onclick: () => this.#clearPicks() })] : []));
       this.foot.parentNode.classList.toggle('said', Boolean(this.said));
-      if (!this.said) this.foot.textContent = this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
+      if (!this.said) this.foot.textContent = recent ? T`${listed.length} 篇` : this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
+      if (recent) {
+        const wipe = Object.assign(el('button', '', T`清空`), { type: 'button', title: T`文献库里的论文不受影响`, onclick: () => this.#forget(listed.filter((p) => !p.kept), listed.map((p) => p.id)) });
+        const top = this.tree.scrollTop;
+        this.tree.replaceChildren(...(listed.length ? [el('div', 'tidy recent', el('span', '', T`24 小时后连译文一起删除`), wipe)] : []),
+          ...shown.map((p) => this.#visited(p)), ...(shown.length ? [] : [el('div', 'empty', listed.length ? T`没有匹配的论文` : T`最近 24 小时没有看过论文。`)]));
+        this.tree.scrollTop = top;
+        return;
+      }
       const total = (id) => shown.filter((p) => this.#placeOf(p) === id).length + this.#children(id).reduce((n, f) => n + total(f.id), 0);
       const branch = (parent) => this.#children(parent).flatMap((f) => {
         const count = total(f.id);
@@ -382,7 +433,7 @@
         if (open) rows.push(...loose.map((p) => this.#paper(p, 1)));
       }
       rows.push(...branch(''));
-      if (!this.papers.length) rows.push(el('div', 'empty', T`还没有译过论文。译过的会自动列在这里，再打开不用重新翻译。`));
+      if (!this.papers.length) rows.push(el('div', 'empty', T`还没有论文。在“浏览记录”里点“添加到文献库”，论文和译文就会一直留着。`));
       else if (!shown.length) rows.push(el('div', 'empty', T`没有匹配的论文`));
       const top = this.tree.scrollTop;
       this.tree.replaceChildren(...rows);
@@ -571,13 +622,62 @@
       return row;
     }
 
+    /** 浏览记录里的一篇：还剩多久，要不要加入文献库 */
+    #visited(p) {
+      const title = PT.paperName(p);
+      const button = Object.assign(el('button', 'name', el('span', 'title', title), Object.values(p.formats).some((f) => f.done) ? '' : el('span', 'todo', T`未翻译`)), { title });
+      const minutes = Math.max(1, Math.ceil((p.until - Date.now()) / 60000));
+      const left = el('span', '', minutes > 60 ? T`还剩 ${Math.ceil(minutes / 60)} 小时` : T`还剩 ${minutes} 分钟`);
+      left.title = T`再打开一次会重新算 24 小时`;
+      const add = p.kept ? el('span', '', T`已在文献库`) : Object.assign(el('button', 'keep', T`添加到文献库`), { type: 'button', onclick: () => this.#keep(p) });
+      const row = el('div', `row paper recent${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), el('div', 'seen', left, add), this.#dots(title, () => [
+        ...this.#openings(p),
+        ...(p.kept ? [] : [[T`添加到文献库`, () => this.#keep(p)]]),
+        [T`标签`, () => this.#labelMenu(p.id)],
+        [T`重新生成标签`, () => this.#relabel(p)],
+        [T`从浏览记录移除`, () => this.#forget(p.kept ? [] : [p], [p.id])],
+      ]));
+      row.onclick = (e) => {
+        if (!e.target.closest('.chip, .dots, .keep')) this.#open(p, PT.latestFormat(p));
+      };
+      if (p.id === this.current) button.setAttribute('aria-current', 'page');
+      return row;
+    }
+
+    /** 从浏览记录添加到文献库：先选文件夹 */
+    async #keep(p) {
+      this.#closeMenu();
+      const to = await PT.pickFolder({ title: T`添加到文献库`, ok: T`添加`, what: PT.paperName(p), folders: this.folders, current: this.lastFolder });
+      if (!to) return;
+      await this.#change('keepPaper', { id: p.id, folder: to.id });
+      this.#say(T`已添加到“${to.path}”`);
+    }
+
+    async #move(p) {
+      this.#closeMenu();
+      const from = this.#placeOf(p);
+      const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: PT.paperName(p), folders: this.folders, current: from });
+      if (!to || to.id === from) return;
+      await this.#change('setFolder', { ids: [p.id], folder: to.id });
+      this.#say(T`已移到“${to.path}”`);
+    }
+
+    /** 从浏览记录里去掉。lost 是其中没进文献库的，译文会跟着删，先问一声 */
+    async #forget(lost, ids) {
+      this.#closeMenu();
+      const n = lost.filter((p) => Object.values(p.formats).some((f) => f.done)).length;
+      if (n && !await PT.confirm({ title: ids.length > 1 ? T`清空浏览记录？` : T`从浏览记录移除这篇论文？`, what: ids.length > 1 ? '' : PT.paperName(lost[0]), text: ids.length > 1 ? T`有 ${n} 篇没有添加到文献库，译文会一起删除，再看要重新翻译。` : T`它没有添加到文献库，译文会一起删除，再看要重新翻译。`, ok: ids.length > 1 ? T`清空` : T`移除` })) return;
+      await this.#change('forgetRecent', { ids });
+    }
+
+    #openings(p) {
+      return [['html', T`打开网页版`], ['pdf', T`打开 PDF 版`], ['page', T`打开论文主页`]].filter(([k]) => p.formats[k]).map(([k, text]) => [text, () => this.#open(p, k)]);
+    }
+
     #paperMenu(p) {
-      const items = [];
-      if (p.formats.html) items.push([T`打开网页版`, () => this.#open(p, 'html')]);
-      if (p.formats.pdf) items.push([T`打开 PDF 版`, () => this.#open(p, 'pdf')]);
-      if (p.formats.page) items.push([T`打开论文主页`, () => this.#open(p, 'page')]);
-      const targets = [...this.folders, { id: '', path: T`未分类` }].filter((f) => f.id !== this.#placeOf(p));
+      const items = this.#openings(p);
       items.push([T`标签`, () => this.#labelMenu(p.id)]);
+      items.push([T`重新生成标签`, () => this.#relabel(p)]);
       items.push([T`导出这一篇`, async () => {
         this.#closeMenu();
         try {
@@ -589,14 +689,7 @@
           this.#say(e.message);
         }
       }]);
-      items.push([T`移到文件夹`, () => this.#fillMenu([
-        ...targets.map((f) => [f.path, () => this.#change('setFolder', { ids: [p.id], folder: f.id })]),
-        [T`新建文件夹…`, async () => {
-          const id = await PT.api('addFolder', { name: T`新文件夹` });
-          this.editing = id;
-          await this.#change('setFolder', { ids: [p.id], folder: id });
-        }],
-      ], T`移到`)]);
+      items.push([T`移到文件夹`, () => this.#move(p)]);
       items.push([T`删除`, async () => {
         this.#closeMenu();
         if (!await PT.confirmDelete(1, PT.paperName(p))) return;
@@ -606,18 +699,31 @@
       return items;
     }
 
-    /** 勾选这篇论文的标签；会议标签只列它自己有的 */
+    /** 按标题重新查这篇的自动标签。正在读的就是它时，顺便从原文里重新认代码和数据集 */
+    async #relabel(p) {
+      this.#closeMenu();
+      this.#say(T`正在重新生成标签`, null, 60000);
+      const got = await PT.api('relabel', { id: p.id, ...(p.id === this.current && this.signals ? { signals: this.signals } : {}) }).catch((e) => ({ error: e.message }));
+      await this.refresh();
+      this.#say(got.error || (got.venue ? T`标签已重新生成` : got.restored ? T`论文库现在查不了，先恢复成上次查到的标签` : got.failed ? T`有的论文库现在查不了，过一会儿再试` : T`没有查到这篇的发表信息`), null, 6000);
+    }
+
+    /** 勾选这篇论文的标签；会议标签只列它自己有的，和刚从它上面拿掉的 */
     #labelMenu(id) {
-      const p = this.papers.find((x) => x.id === id);
+      const p = [...this.papers, ...this.recent].find((x) => x.id === id);
       if (!p) return this.#closeMenu();
       const has = (l) => Boolean(p.labels?.some((x) => x.id === l.id));
-      const list = this.labels.filter((l) => !l.gone && (has(l) || !l.id.startsWith('venue:'))).sort((a, b) => b.id.startsWith('u:') - a.id.startsWith('u:'));
+      const list = this.labels.filter((l) => !l.gone && (has(l) || p.labelOff?.includes(l.id) || !l.id.startsWith('venue:'))).sort((a, b) => b.id.startsWith('u:') - a.id.startsWith('u:'));
       this.#fillMenu([
         ...list.map((l) => [l.name, async () => {
-          await PT.api('setPaperLabel', { paper: id, id: l.id, on: !has(l) }).catch(() => {});
+          const on = !has(l);
+          await PT.api('setPaperLabel', { paper: id, id: l.id, on }).catch(() => {});
           await this.refresh();
           this.#labelMenu(id);
+          // 这里点一下就生效，点错了要看得见、能撤回
+          this.#say(on ? T`已加上 ${l.name}` : T`已拿掉 ${l.name}`, [T`撤销`, () => this.#change('setPaperLabel', { paper: id, id: l.id, on: !on })], 8000);
         }, has(l) ? 'on' : '', l.color]),
+        [T`重新生成标签`, () => this.#relabel(p)],
         [T`新建标签…`, () => {
           this.#closeMenu();
           PT.openLabels(this, { paper: id, create: true });
@@ -649,13 +755,13 @@
         const r = b.getBoundingClientRect();
         this.#fillMenu(items());
         this.menu.hidden = false;
-        Object.assign(this.menu.style, { left: `${r.left}px`, top: `${Math.min(r.bottom + 2, innerHeight - this.menu.offsetHeight - 8)}px` });
+        Object.assign(this.menu.style, { left: `${Math.max(8, Math.min(r.left, innerWidth - this.menu.offsetWidth - 8))}px`, top: `${Math.min(r.bottom + 2, innerHeight - this.menu.offsetHeight - 8)}px` });
       };
       return b;
     }
 
-    #fillMenu(items, note = '') {
-      this.menu.replaceChildren(...(note ? [el('div', 'note', note)] : []), ...items.map(([text, run, cls = '', color = '']) => {
+    #fillMenu(items) {
+      this.menu.replaceChildren(...items.map(([text, run, cls = '', color = '']) => {
         const dot = color ? el('i') : '';
         if (dot) dot.style.background = color;
         return Object.assign(el('button', cls, dot, text), { onclick: run });

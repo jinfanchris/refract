@@ -18,6 +18,7 @@ export const DEFAULTS = {
   libraryWidth: 260,
   openalexKey: '',         // 可选，用户自己的 OpenAlex 密钥，只发给 api.openalex.org
   looseFolded: false,      // “未分类”折起来没有；别的文件夹记在 folders 里
+  lastFolder: '',          // 上次添加论文时选的文件夹
   autoLabels: { ccf: true, core: true, venue: true, dataset: true, github: true }, // 显示哪几种自动标签
 };
 

@@ -72,6 +72,23 @@ const MONTH = '(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)';
 const yearOf = (s) => Number(String(s || '').match(/\b(19[5-9]\d|20[0-4]\d)\b/)?.[1]) || 0;
 const full = (yy) => (Number(yy) > 60 ? 1900 : 2000) + Number(yy);
 
+const USENIX = { usenixsecurity: 'USENIX Security', sec: 'USENIX Security', atc: 'USENIX ATC' };
+/** 网址里写着会议和年份的几个来源，不用查 */
+export function fromUrl(url) {
+  const found = (name, year) => {
+    const hit = matchVenue(name);
+    return hit ? { ...hit, year: Number(year) } : null;
+  };
+  let m = url.match(/usenix\.org\/(?:system\/files\/(?:conference\/)?|conference\/)([a-z]+)(\d\d)(?:[a-z]*)?[-/_]/i);
+  if (m) return found(USENIX[m[1].toLowerCase()] || m[1].toUpperCase(), full(m[2]));
+  m = url.match(/thecvf\.com\/content[_/](cvpr|iccv|wacv)_?(\d{4})(W|_workshops)?/i);
+  if (m) return found(`${m[1].toUpperCase()}${m[3] ? ' Workshops' : ''}`, m[2]);
+  m = url.match(/aclanthology\.org\/(\d{4})\.(findings-)?(acl|emnlp|naacl|eacl|coling|tacl)\b/i);
+  if (m) return found(`${m[2] ? 'Findings ' : ''}${m[3].toUpperCase()}`, m[1]);
+  m = url.match(/(?:proceedings\.neurips|papers\.nips)\.cc\/paper(?:_files\/paper)?\/(\d{4})\//i);
+  return m ? found('NeurIPS', m[1]) : null;
+}
+
 /** 首页上写明的发表信息：ACM 的 “SIGCOMM ’18, August 20–25”、“Published as a conference paper at ICLR 2021”、页眉的期刊名 */
 export function fromHead(head) {
   const text = fold(head).replace(/\s+/g, ' ').slice(0, 9000);
@@ -85,6 +102,15 @@ export function fromHead(head) {
       const hit = found(words.slice(i).join(' '), full(m[2]));
       if (hit) return hit;
     }
+  }
+  // USENIX 封面上的网址；PMLR 的页脚
+  const cover = text.match(/https?:\/\/www\.usenix\.org\/conference\/\S+/i);
+  const byUrl = cover && fromUrl(cover[0]);
+  if (byUrl) return byUrl;
+  const pmlr = text.match(/Proceedings of the \d+ ?(?:st|nd|rd|th)? ?(International Conference on [A-Z][A-Za-z ]+?)(?: \(\w+\))?, .{0,80}?PMLR \d+[,:] ?.{0,16}?((?:19|20)\d\d)/);
+  if (pmlr) {
+    const hit = found(pmlr[1], Number(pmlr[2]));
+    if (hit) return hit;
   }
   const said = text.match(/\b(?:Published|Accepted|To appear|Appears?|Presented|Proceedings of|In Proc\.?)\b[^.]{0,40}?\b(?:at|in|by|to|the|of)\b (.{3,160}?)\b((?:19|20)\d\d)\b/i);
   if (said) {
@@ -104,10 +130,19 @@ export function fromHead(head) {
 const bare = (doi) => (doi || '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
 const same = (title, other) => !title || similarity({ raw: title, title }, other || '') >= 0.86;
 
+const placeOf = (w) => ({ names: [w.event?.acronym, ...(w['container-title'] || []), w.event?.name].filter((n) => n && !/^lecture notes/i.test(n)), short: w['short-container-title']?.[0] || '', year: yearOf(w.event?.start?.['date-parts']?.[0]?.[0]) || w.issued?.['date-parts']?.[0]?.[0] || 0 });
+
 async function crossref(doi, title) {
   const w = (await getJson(`https://api.crossref.org/works/${encodeURIComponent(doi)}`))?.message;
-  if (!w || !same(title, w.title?.[0])) return null;
-  return { names: [w.event?.acronym, ...(w['container-title'] || []), w.event?.name].filter((n) => n && !/^lecture notes/i.test(n)), short: w['short-container-title']?.[0] || '', year: yearOf(w.event?.start?.['date-parts']?.[0]?.[0]) || w.issued?.['date-parts']?.[0]?.[0] || 0 };
+  return w && same(title, w.title?.[0]) ? placeOf(w) : null;
+}
+
+/** 没有 DOI 时按标题找。同一篇的预印本不算 */
+async function crossrefTitle(title) {
+  if (title.length < 12) return null;
+  const items = (await getJson(`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(title.slice(0, 300))}&rows=5&select=title,subtitle,container-title,short-container-title,event,issued,DOI,type`))?.message?.items || [];
+  const w = items.find((x) => x.type !== 'posted-content' && x['container-title']?.length && (same(title, x.title?.[0]) || same(title, `${x.title?.[0]}: ${x.subtitle?.[0]}`)));
+  return w ? { ...placeOf(w), doi: bare(w.DOI) } : null;
 }
 
 async function semanticScholar({ title, doi, arxiv }) {
@@ -157,12 +192,12 @@ const shortName = (name, short) => {
 };
 
 /**
- * paper: { title, doi, arxiv, head: 首页文字, meta: { venue, year } }
+ * paper: { title, doi, arxiv, url, head: 首页文字, meta: { venue, year } }
  * 返回 { venue: { id, name, year, ccf, core } | null, sure }。sure 为 false 表示有的论文库没查成，过一阵再查
  */
 export async function findVenue(paper) {
   const done = ({ venue, side, year }, sure = true) => ({ sure, venue: { id: `venue:${plain(venue.abbr)}`, name: venue.abbr, year, ...(side ? { side } : { ccf: venue.ccf, core: venue.core }) } });
-  const head = fromHead(paper.head || '');
+  const head = fromUrl(paper.url || '') || fromHead(paper.head || '');
   if (head) return done(head);
   const meta = paper.meta?.venue && matchVenue(paper.meta.venue);
   if (meta) return done({ ...meta, year: yearOf(paper.meta.year) || yearOf(paper.meta.venue) });
@@ -175,6 +210,7 @@ export async function findVenue(paper) {
     () => doi && crossref(doi, paper.title),
     () => semanticScholar({ ...paper, doi }),
     () => paper.arxiv && arxivNote(paper),
+    () => !doi && crossrefTitle(paper.title || ''),
     () => openAlex({ ...paper, doi }),
     () => doi && !asked.has(doi) && crossref(doi, paper.title),
   ];

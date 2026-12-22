@@ -3,7 +3,7 @@
 import { LlmError } from './errors.js';
 
 const HOST = 'com.paper_translator.claude';
-export const NEED = 5; // 需要的连接程序版本，和 host.py 里的 VERSION 对应
+export const NEED = 6; // 需要的连接程序版本，和 host.py 里的 VERSION 对应
 let port = null;
 let nextId = 1;
 const pending = new Map();
@@ -36,6 +36,8 @@ export function restartHost() {
 // 连接程序的提示是中文的；后半截是程序名、路径这类内容，只翻前半截
 const STARTS = ['这台电脑上没有找到 ', '找不到备份文件夹，云盘可能没有打开：', '调用本机程序失败：'];
 const translate = (text = '') => {
+  // macOS 的隐私权限。它看的是运行连接程序的 Python，不是 Chrome；系统自带的 Python 一律拒绝，不会弹窗问
+  if (/Operation not permitted|Permission denied/.test(text)) return T`macOS 没有允许连接程序读写备份文件夹。重新装一次连接程序，再点“重试”；弹窗问 Python 能不能访问时，点“允许”。`;
   const start = STARTS.find((s) => text.startsWith(s));
   return start ? T(`${start}{0}`, text.slice(start.length)) : T(text);
 };

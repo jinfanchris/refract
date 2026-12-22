@@ -109,9 +109,9 @@
   // ---------- 字体判断 ----------
 
   const MATH_FONT = /^(CMMI|CMSY|CMEX|CMBSY|CMMIB|CMBMI|MSAM|MSBM|EUFM|EUFB|EUSM|EURM|RSFS|LASY|STMARY|WASY|MTMI|MTSY|MTEX|MTGU|TXSY|TXEX|TXMI|PXSY|PXMI|RTXMI|RPXMI|NTXMI|NTXSY|NTXEX|ESINT|BBM|DSROM|BBOLD|FOURIER|LMMATH)|Math|^Symbol|NewTX.*MI|LibertineMI/i;
-  const BOLD_FONT = /bold|black|heavy|demi|-Medi(?!um)|CMBX|SFBX|CMSSBX|\bB$/i;
+  const BOLD_FONT = /bold|black|heavy|demi|-Medi(?!um)|CMBX|SFBX|CMSSBX|\bB$|Lin(?:Libertine|Biolinum)\w*T[BZ]/i; // 最后一种是 ACM 模板的字体
   const isBold = (f) => BOLD_FONT.test(f);
-  const isItalic = (f) => /ital|obli|CMTI|SFTI/i.test(f);
+  const isItalic = (f) => /ital|obli|CMTI|SFTI|Lin(?:Libertine|Biolinum)\w*T\w?I/i.test(f);
   // 单个出现时可以直接当文字处理的符号，不必截图
   const PLAIN_SYMBOL = /^[\s\d→←↔⇒≈≤≥<>=×÷±∼~•·…%‰°§†‡′/,.;:|+\-−∗*⋆µμ]+$/;
   const GLUE = /^[\s\d.,()[\]{}|=+\-−–*/<>:;!'′]*$/;
@@ -348,7 +348,9 @@
     if (Math.abs(delta) <= 0.5 * em) return centered || !closed;
     if (centered) return true;
     if (ls.length === 1) {
-      if (delta < 0) return delta > -4.5 * em && !marked;
+      // “1) High Sorting Cost. Nodes need …”：编号跟着段首缩进，写满一行后回到栏边
+      const wraps = !ENDS_SENTENCE.test(prev.str) && /^\p{Ll}/u.test(line.str) && delta > -2.5 * em && prev.x1 > line.x1 - 2 * em;
+      if (delta < 0) return delta > -4.5 * em && (!marked || wraps);
       // 悬挂缩进：有编号、项目符号的，或者上一行话没说完、这一行接着以小写开头的（“Default: …”这类说明列表）
       const midway = !ENDS_SENTENCE.test(prev.str) && /^\p{Ll}/u.test(line.str) && prev.chars > 20;
       return (marked || midway) && delta < 4 * em;
@@ -469,11 +471,13 @@
 // “Fig. 3 shows …” 是正文，“Fig. 3: …”“Figure 3 Overview …” 才是图注
   const CAPTION = /^(Supplementary )?(Figure|FIGURE|Fig\.?|FIG\.?|Table|TABLE|Tab\.?|TAB\.?|Algorithm|Listing|Scheme|Exhibit)\s*([A-Z]?\.?\d+[a-z]?|[IVX]+(?![IVX]))\s*([.:|–—-]|\p{Lu})/u;
 
-  /** pages 为 extractPage 的结果；返回 { segments, title, abstract, refs, arxiv } */
-  PT.analyze = (pages) => {
+  /** pages 为 extractPage 的结果，url 用来认来源；返回 { segments, title, abstract, refs, arxiv, front: 正文从第几页开始, people: 封面上的作者 } */
+  PT.analyze = (pages, url = '') => {
     const lines = pages.map(buildLines);
     const all = lines.flat();
-    if (!all.length) return { segments: [], title: '', abstract: '', refs: [], arxiv: '' };
+    if (!all.length) return { segments: [], title: '', abstract: '', refs: [], arxiv: '', front: 0, people: [] };
+    const source = PT.sourceOf(url, lines.slice(0, 2).flat().map((l) => l.str).join('\n'), pages.length);
+    const { front } = source;
 
     // 全文统计：正文字号、正文字体、行距
     const sizes = new Map();
@@ -538,12 +542,18 @@
 
     function classify() {
       // 首页：标题到摘要之间是作者和单位，保留原文
-      const first = blocks.filter((b) => b.page === 0 && !b.zone);
-      const titleBlock = first.filter((b) => b.top < pages[0].height * 0.5 && b.words >= 2).sort((a, b) => b.size - a.size || a.top - b.top)[0];
+      const first = blocks.filter((b) => b.page === front && !b.zone);
+      const titleBlock = first.filter((b) => b.top < pages[front].height * 0.5 && b.words >= 2).sort((a, b) => b.size - a.size || a.top - b.top)[0];
       const isTitle = titleBlock && titleBlock.size > body * 1.15;
       const abs = first.find((b) => /^abstract\b/i.test(b.str)) || first.find((b) => b.lines.length >= 4 && b.words > 40);
       let inRefs = false;
+      let ended = false;
       for (const b of blocks) {
+        // 封面、版权声明、页脚这些，按来源的规则保留原文
+        if (b.page < front || (!b.zone && source.drop(b.str, b.page === front && b !== titleBlock && b.size < body - 0.4))) {
+          b.type = 'skip';
+          continue;
+        }
         const mathShare = b.lines.reduce((n, l) => n + l.items.reduce((k, it) => k + (isMath(it.font) ? it.str.length : 0), 0), 0) / b.chars;
         const n = b.lines.length;
         const text = b.str.replace(BULLET, '').replace(NUMBERED, '');
@@ -554,6 +564,11 @@
         const plainHeading = (b.caps && (numbered || middle || REF_HEADING.test(b.str))) || (n <= 2 && /^[A-Z]\.\s+\p{Lu}/u.test(b.str) && b.lines.every((l) => isItalic(l.font)) && !ENDS_SENTENCE.test(b.str));
         const emphasized = b.bold > 0.9 || b.size > body * 1.08 || plainHeading;
         const heading = !b.zone && emphasized && n <= 3 && b.words >= 1 && /\p{L}{3}/u.test(b.str) && b.words <= 25 && b.mono < 0.5;
+        if (heading && source.ends(b.str)) ended = true;
+        if (ended) {
+          b.type = 'skip';
+          continue;
+        }
         if (heading && REF_HEADING.test(b.str)) {
           inRefs = true;
           b.type = 'heading';
@@ -564,7 +579,7 @@
         b.ref = inRefs && !b.zone && !CAPTION.test(b.str); // 图表可能浮动到参考文献中间
         if (b.ref || (inRefs && b.zone)) b.type = 'skip';
         else if (isTitle && b === titleBlock) b.type = 'title';
-        else if (b.page === 0 && isTitle && abs && b !== abs && b.top > titleBlock.top && b.bottom < abs.top + 2) b.type = 'skip';
+        else if (b.page === front && isTitle && abs && b !== abs && b.top > titleBlock.top && b.bottom < abs.top + 2) b.type = 'skip';
         else if (b.zone.startsWith('table')) {
           const r = b.lines[0].region;
           b.type = n >= 3 && b.words > 25 && b.x1 - b.x0 > 0.7 * (r.x1 - r.x0) ? 'prose' : 'skip';
@@ -664,6 +679,14 @@
         }
       });
       return refs.filter((r) => r.text.length > 12);
+    }
+
+    // USENIX 封面上标题和网址之间的那几行：“甲, 某大学; 乙 and 丙, 某公司”
+    function byline(cover) {
+      const big = Math.max(...cover.map((l) => l.size));
+      const from = Math.max(...cover.filter((l) => l.size > big - 0.5).map((l) => l.y));
+      const link = cover.find((l) => l.y > from && /^https?:/.test(l.str));
+      return cover.filter((l) => l.y > from && link && l.y < link.y - 1).sort((x, y) => x.y - y.y).map((l) => l.str).join(' ');
     }
 
     // 有的模板把标题排成全大写。按正文里最常见的写法还原：LORA → LoRA，IMAGE → Image
@@ -774,7 +797,7 @@
       }
       const i = segments.findIndex((s) => /^abstract\b/i.test(PT.plainText(s.text)));
       const abs = i < 0 ? null : PT.plainText(segments[i].text).length > 40 ? segments[i] : segments[i + 1];
-      return { segments, title, abstract: abs ? PT.plainText(abs.text).slice(0, 2000) : '', body, blocks, head: lines.slice(0, 2).flat().map((l) => l.str).join('\n').slice(0, 12000), refs: readRefs(), arxiv: pages[0].aside.match(/arXiv:\s*((?:[a-z-]+\/)?\d{4}\.?\d{3,5})/i)?.[1] || '' };
+      return { segments, title, abstract: abs ? PT.plainText(abs.text).slice(0, 2000) : '', body, blocks, front, source: source.names, people: front ? source.people(byline(lines[0])) : [], head: lines.slice(0, front + 2).flat().map((l) => l.str).join('\n').slice(0, 12000), refs: readRefs(), arxiv: pages[0].aside.match(/arXiv:\s*((?:[a-z-]+\/)?\d{4}\.?\d{3,5})/i)?.[1] || '' };
     }
   };
 })();

@@ -11,12 +11,13 @@
 
   const LIMITS = {
     // 每次请求都有固定开销（规则，加上本机程序自带的说明），批次大才省；first 是第一批，小一点能早些看到译文
-    openai: { first: 2600, chars: 6000, count: 40 },
-    claude: { first: 4000, chars: 9000, count: 60 },
+    // page：按需翻译时，攒够这么多字、又到了页尾，就单独成一批
+    openai: { first: 2600, chars: 6000, count: 40, page: 1200 },
+    claude: { first: 4000, chars: 9000, count: 60, page: 1200 },
     // Codex 要等整批写完才返回
-    codex: { first: 3000, chars: 8000, count: 50 },
+    codex: { first: 3000, chars: 8000, count: 50, page: 2500 },
     // Antigravity 每次自带一万多 token 的说明，次数越少越好
-    agy: { first: 8000, chars: 16000, count: 100 },
+    agy: { first: 8000, chars: 16000, count: 100, page: 12000 },
   };
   const MAX_ROUNDS = 4;
   const SURE = '\u2060'; // 译文末尾的记号（看不见的字符）：单独译过或重译过，不用再核对
@@ -37,7 +38,15 @@
     return [...out, ...wait];
   };
 
-  const AHEAD = 2.5; // “看到哪译到哪”时，提前译好当前位置前后这么多屏
+  /** [1, 2, 3, 7] → “1–3、7” */
+  const spans = (pages) => {
+    const out = [];
+    for (const n of pages) {
+      if (out.at(-1)?.[1] === n - 1) out.at(-1)[1] = n;
+      else out.push([n, n]);
+    }
+    return out.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join(T('、'));
+  };
 
   PT.Job = class {
     /**
@@ -45,11 +54,14 @@
      * @param rank     (segment) => number，越小越先翻译（用来优先翻译看得见的部分）
      * @param paper    { url, title, doi, arxiv, format, refs }，用来登记到文献库；refs 是参考文献标题
      * @param signals  { head, meta, open }，首页文字和正文里找到的代码、数据集，用来打自动标签
-     * @param mode     'library' 只读存档，缺的段落等用户点“继续”；'fresh' 不用其他模型的旧译文
+     * @param mode     'library' 从文献库打开：一段都没译过的等用户点“译文”；译过一部分的，按需译就边看边译，译全文则等用户点“翻译其余”；'fresh' 不用其他模型的旧译文
+     * @param needs    () => (segment) => boolean，按需翻译时现在要译哪些：正在看的和紧接着的
+     * @param pageOf   (segment) => [在哪几页，从 1 开始]；网页没有页，不给
+     * @param pageCount 一共几页
      * @param onSaved  文献库里的记录更新后调用
      */
-    constructor({ segments, context, config, rank, paper, signals, mode, onSegment, onState, onSaved }) {
-      Object.assign(this, { segments, context, config, rank, paper, signals, mode, onSegment, onState, onSaved });
+    constructor({ segments, context, config, rank, needs, pageOf, pageCount, paper, signals, mode, onSegment, onState, onSaved }) {
+      Object.assign(this, { segments, context, config, rank, needs, pageOf, pageCount, paper, signals, mode, onSegment, onState, onSaved });
       this.used = new Set(); // 这一页的译文出自哪些模型：'来源|模型名'
       this.state = 'idle'; // idle | running | paused | done | error
       this.status = new Map(segments.map((s) => [s.id, { seg: s, done: false, round: 0, failed: false }]));
@@ -78,10 +90,45 @@
       if (this.resting) this.#pump();
     }
 
-    /** 不等了，译完整篇 */
-    translateAll() {
-      this.whole = true;
+    /** 'seen' 按需翻译，'all' 译完全文。停着的时候换，就接着译；还没开始译的，选译全文才开始 */
+    setRange(range) {
+      this.config.range = range;
+      if (this.queue?.length) this.queue = this.#makeBatches(this.queue.flat().sort((a, b) => a.id - b.id), true);
+      if (this.state === 'paused' && (range === 'all' || !this.untouched)) return void this.start();
+      this.rested = false;
+      this.#notify();
       this.#pump();
+    }
+
+    /** 译了百分之多少，按字数算。没有真的译完就不会是 100 */
+    get percent() {
+      let all = 0;
+      let done = 0;
+      for (const { seg, done: ok } of this.status.values()) {
+        all += seg.text.length;
+        if (ok) done += seg.text.length;
+      }
+      return done ? Math.max(1, Math.floor((done / all) * 100)) : 0;
+    }
+
+    /** 具体译到哪了：{ done 译好的, part 译了一部分的, busy 正在译的 }。PDF 是页码“1–3、7”，网页没有页，是段数 */
+    get progress() {
+      const ok = (s) => this.status.get(s.id).done || this.status.get(s.id).failed;
+      const busy = new Set([...this.batches.values()].flatMap((b) => b.segs.filter((s) => !ok(s)).map((s) => s.id)));
+      if (!this.pageOf) return { done: this.counts.done, part: '', busy: busy.size };
+      if (!this.byPage) {
+        this.byPage = new Map();
+        for (const s of this.segments) for (const n of this.pageOf(s)) this.byPage.set(n, [...(this.byPage.get(n) || []), s]);
+      }
+      const kinds = Array.from({ length: this.pageCount }, (_, i) => {
+        const segs = this.byPage.get(i + 1);
+        if (!segs) return ''; // 参考文献、整页的图、封面：没有要译的
+        return segs.some((s) => busy.has(s.id)) ? 'busy' : segs.every(ok) ? 'done' : segs.some(ok) ? 'part' : 'none';
+      });
+      // 没有要译的页跟着前面一页算，开头的跟着后面一页
+      kinds.forEach((k, i) => (kinds[i] = k || kinds[i - 1] || kinds.find(Boolean)));
+      const pages = (kind) => spans(kinds.flatMap((k, i) => (k === kind ? [i + 1] : [])));
+      return { done: pages('done'), part: pages('part'), busy: pages('busy') };
     }
 
     /** 从引用里加进文献库、一段都还没译过：先看原文，点“译文”才开始 */
@@ -128,7 +175,7 @@
       if (this.state !== 'running') return;
       if (first) {
         this.onSaved?.();
-        if (this.mode === 'library' && this.counts.done < this.segments.length) {
+        if (this.mode === 'library' && (!this.counts.done || (this.config.range === 'all' && this.counts.done < this.segments.length))) {
           this.archive = true;
           this.waited = !this.counts.done;
           return this.#set('paused');
@@ -199,13 +246,15 @@
       this.batches.clear();
     }
 
-    #makeBatches(segments) {
-      const { first, chars, count } = LIMITS[this.config.provider] || LIMITS.openai;
+    #makeBatches(segments, started = false) {
+      const { first, chars, count, page } = LIMITS[this.config.provider] || LIMITS.openai;
+      const paged = this.config.range === 'seen' && this.pageOf;
       const out = [];
       let cur = [];
       let size = 0;
       for (const s of segments) {
-        if (cur.length && (size + s.text.length > (out.length ? chars : first) || cur.length >= count)) {
+        const turned = paged && cur.length && size >= page && this.pageOf(s)[0] !== this.pageOf(cur.at(-1))[0];
+        if (cur.length && (turned || size + s.text.length > (started || out.length ? chars : first) || cur.length >= count)) {
           out.push(cur);
           cur = [];
           size = 0;
@@ -220,12 +269,10 @@
     #pump() {
       if (this.state !== 'running') return;
       while (this.batches.size < this.config.concurrency && this.queue?.length) {
-        let best = 0;
-        if (this.rank) {
-          const score = this.queue.map((b) => Math.min(...b.map(this.rank)));
-          best = score.indexOf(Math.min(...score));
-          if (this.config.range === 'seen' && !this.whole && score[best] > AHEAD * innerHeight) break;
-        }
+        const need = this.config.range === 'seen' && this.needs?.();
+        const score = this.queue.map((b) => (need && !b.some(need) ? Infinity : this.rank ? Math.min(...b.map(this.rank)) : 0));
+        const best = score.indexOf(Math.min(...score));
+        if (score[best] === Infinity) break;
         if (!this.port) return void this.#open().then(() => this.#pump());
         clearTimeout(this.idler);
         const [segs] = this.queue.splice(best, 1);

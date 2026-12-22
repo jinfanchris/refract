@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 
-VERSION = 5  # 和 extension/lib/local.js 里的 NEED 对应；改了这里的功能就一起加一
+VERSION = 6  # 和 extension/lib/local.js 里的 NEED 对应；改了这里的功能就一起加一
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude-path.txt")
 out_lock = threading.Lock()

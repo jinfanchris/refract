@@ -70,6 +70,10 @@ async function fingerprint() {
   return [...new Uint8Array(hash, 0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// 过了 24 小时的浏览记录：后台启动后清一遍，打开论文时再清一遍；没清到的也不会显示。
+// 等一会儿再清：后台常常就是因为打开论文才启动的，先让那篇重新计时
+setTimeout(() => library.sweepRecent().catch(() => {}), 10000);
+
 async function isStale() {
   if (chrome.runtime.getManifest().update_url) return false; // 从商店安装的由 Chrome 负责更新
   const { loaded } = await chrome.storage.local.get('loaded');
@@ -128,12 +132,15 @@ async function run(tab, force = false) {
   const readable = probe && (force || (!probe.thin && (probe.paper || known)));
   if (!pdfs.length && !readable) return openKb(probe && tab, probe?.thin);
   if (!isConfigured(await getSettings())) return openOptions(tab);
-  if (pdfs.length) return openPdf(tab.id, pdfs);
-  await startOnPage(tab.id);
+  // 都开新标签页，原来的页面不动
+  if (pdfs.length) return openPdf(tab, pdfs);
+  const copy = await chrome.tabs.duplicate(tab.id);
+  if (copy) await startWhenReady(copy.id, '');
 }
 
 // pdfs 里第一个是这篇论文的固定地址，后面的是备用的下载地址
-async function openPdf(tabId, pdfs) {
+async function openPdf(tab, pdfs) {
+  const tabId = tab.id;
   const [url] = pdfs;
   if (/^https?:/.test(url) && !/^https?:\/\/([\w-]+\.)?arxiv\.org\//.test(url) && !(await reachable(url))) {
     chrome.action.setBadgeText({ tabId, text: '…' }).catch(() => {});
@@ -142,7 +149,7 @@ async function openPdf(tabId, pdfs) {
     if (file) await saveFile(url, file);
     else if (pdfs.length > 1) return tellPage(tabId, T`没能取到这篇论文的 PDF。请先确认你在这个网站能下载它（可能要登录，或者通过学校的网络访问），再点一次插件图标。`);
   }
-  await chrome.tabs.update(tabId, { url: viewerUrl(url) });
+  await chrome.tabs.create({ url: viewerUrl(url), index: tab.index + 1, openerTabId: tabId });
 }
 
 const tellPage = (tabId, text) => chrome.scripting.executeScript({
@@ -215,13 +222,13 @@ async function startOnPage(tabId, mode = '') {
   await chrome.scripting.executeScript({ target, func: (m, l) => Object.assign(globalThis, { __ptMode: m, PT_LANG: l }), args: [mode, lang] });
   await chrome.scripting.executeScript({
     target,
-    files: [...(lang === 'en' ? ['lib/words-en.js'] : lang === 'zh-TW' ? ['lib/words-tw.js'] : []), 'lib/i18n.js', 'lib/build.js', 'lib/tokens.js', 'lib/refs.js', 'lib/job.js', 'lib/candy.js', 'lib/names.js', 'lib/signals.js', 'content/ui.js', 'content/menus.js', 'content/panel.js', 'content/side.js', 'content/labels.js', 'content/library.js', 'content/html.js'],
+    files: [...(lang === 'en' ? ['lib/words-en.js'] : lang === 'zh-TW' ? ['lib/words-tw.js'] : []), 'lib/i18n.js', 'lib/build.js', 'lib/tokens.js', 'lib/refs.js', 'lib/sources.js', 'lib/job.js', 'lib/candy.js', 'lib/names.js', 'lib/signals.js', 'content/ui.js', 'content/menus.js', 'content/folders.js', 'content/panel.js', 'content/side.js', 'content/labels.js', 'content/library.js', 'content/html.js'],
   });
 }
 
 // 从文献库打开：阅读时在当前标签页里打开，从知识库页面则开新标签页
 async function openFromLibrary({ id, format, spot, newTab }, sender) {
-  const paper = (await library.listPapers()).find((p) => p.id === id);
+  const paper = await library.findPaper(id);
   if (!paper) throw new Error(T`这篇论文已经不在文献库里`);
   const latest = Object.keys(paper.formats).sort((a, b) => paper.formats[b].at - paper.formats[a].at)[0];
   const kind = paper.formats[format] ? format : latest;
@@ -235,7 +242,7 @@ async function openFromLibrary({ id, format, spot, newTab }, sender) {
   if (kind === 'html') startWhenReady(tab.id); // 论文主页（page）只打开，由用户在那里点图标
 }
 
-async function startWhenReady(tabId) {
+async function startWhenReady(tabId, mode = 'library') {
   for (let i = 0; i < 200; i++) {
     await new Promise((r) => setTimeout(r, 400));
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -244,7 +251,7 @@ async function startWhenReady(tabId) {
     const probe = await probePage(tabId);
     if (!probe) return; // 打不开的网址
     if (probe.leaving) continue;
-    if (!probe.active) await startOnPage(tabId, 'library');
+    if (!probe.active) await startOnPage(tabId, mode);
     return;
   }
 }
@@ -369,13 +376,17 @@ chrome.runtime.onConnect.addListener((port) => {
     const { pending, id, paper } = session;
     session.pending = new Map();
     for (const [scope, sizes] of pending) await library.addKeys(id, paper, scope, sizes, session.done, session.total, await orderIn(scope));
-    if (session.done && session.source) {
-      const { source } = session;
-      session.source = null;
-      await library.saveSource(id, source);
-      // 自动标签：看首页和正文，再查论文库，不用模型
-      if (await labelPaper(id, { ...session.signals, doi: paper.doi, arxiv: paper.arxiv }).catch(() => false)) chrome.tabs.sendMessage(port.sender.tab.id, { type: 'pt-library' }).catch(() => {});
+    // 第一次有译文了，侧栏里的“未翻译”要去掉
+    if (session.done && !session.told) {
+      session.told = true;
+      tell();
     }
+  };
+  const tell = () => chrome.tabs.sendMessage(port.sender.tab.id, { type: 'pt-library' }).catch(() => {});
+  // 论文一打开就存下摘要、按标题查标签，不等翻译，也不用模型。做过的不会重做
+  const enter = async (id, { abstract, signals, paper }) => {
+    await library.saveSource(id, { abs: abstract, refs: paper.refs });
+    if (await labelPaper(id, { ...signals, doi: paper.doi, arxiv: paper.arxiv })) tell();
   };
   port.onDisconnect.addListener(() => {
     running.forEach((c) => c.abort());
@@ -386,8 +397,8 @@ chrome.runtime.onConnect.addListener((port) => {
       const settings = await getSettings();
       const fresh = msg.mode === 'fresh';
       const { id, hits, used } = await library.openPaper(msg.paper, msg.texts, { scope: scopeOf(settings), lang: settings.lang, fresh, peek: msg.mode === 'library' });
-      session = { id, texts: msg.texts, paper: msg.paper, mode: msg.mode, fresh, source: { abs: msg.abstract, refs: msg.paper.refs }, signals: msg.signals, pending: new Map(), have: new Set(msg.texts.filter((_, i) => hits[i])), done: hits.filter(Boolean).length, total: hits.length };
-      if (session.done) flush();
+      session = { id, texts: msg.texts, paper: msg.paper, mode: msg.mode, fresh, pending: new Map(), have: new Set(msg.texts.filter((_, i) => hits[i])), done: hits.filter(Boolean).length, total: hits.length };
+      await library.visit(msg.paper, msg.texts.length).then(() => void enter(id, msg).catch(() => {}), () => {});
       send({ type: 'lookup', id, hits, used: used.map((s) => s.split('|').slice(0, 2).join('|')) });
     } else if (msg.type === 'reject') {
       // 存下的译文核对不过，等着重译
@@ -572,43 +583,92 @@ const venueColor = (name) => {
 
 const describedLabels = async () => (await library.listLabels()).map(describeVenue);
 
-const labelling = new Set();
-/** signals: { head: 首页文字, meta: { venue, year }, open: { code, data } | null, doi, arxiv }。已经查定的不再查。返回有没有更新 */
-const OPEN_RULES = 2; // 认代码和数据集的规则改了就加一
-async function labelPaper(id, { head = '', meta = null, open = null, doi = '', arxiv = '' } = {}) {
-  const p = (await library.readLibrary())[id];
-  if (!p || labelling.has(id)) return false;
-  const venueDue = !p.scan || (p.scan.until && p.scan.until < Date.now());
-  const openDue = open && p.scan?.open !== OPEN_RULES;
-  if (!venueDue && !openDue) return false;
-  labelling.add(id);
-  try {
-    const found = [];
-    const kinds = [];
-    const scan = {};
-    if (venueDue) {
-      const { venue, sure, preprint } = await findVenue({ title: p.title, doi: doi || id.match(/^doi:(.+)/)?.[1] || '', arxiv: arxiv || id.match(/^arxiv:(.+)/)?.[1] || '', head: String(head).slice(0, 12000), meta });
-      kinds.push('ccf', 'core', 'venue');
-      const rank = (kind, name, value) => value && found.push({ id: `${kind}:${value.toLowerCase()}`, name: `${name} ${value}`, color: RANK_COLORS[`${kind}:${value.toLowerCase()}`], side: 'left' });
-      rank('ccf', 'CCF', venue?.ccf);
-      rank('core', 'CORE', venue?.core);
-      if (venue) found.push({ id: venue.id, name: venue.name, color: venueColor(venue.name), side: 'left', text: `${venue.side || ''}'${String(venue.year).slice(-2)}` });
-      // 预印本一个月后再看有没有发表；没查成的明天再查
-      scan.until = sure ? 0 : Date.now() + (preprint ? 720 : 24) * HOUR;
-    }
-    if (openDue) {
-      kinds.push('dataset', 'github');
-      if (open.data) found.push({ id: 'dataset', name: 'Dataset', color: GREEN, side: 'right', url: typeof open.data === 'string' ? open.data : '' });
-      if (open.code) found.push({ id: 'github', name: 'Code', color: MAGENTA, side: 'right', url: open.code });
-      scan.open = OPEN_RULES;
-    }
-    // 以前认出来的、用户自己加的，这次没认出来也留着
-    if (openDue && p.scan?.open) for (const l of p.labels || []) if (['dataset', 'github'].includes(l.id) && !found.some((f) => f.id === l.id)) found.push({ ...l, name: l.id === 'github' ? 'Code' : 'Dataset', color: l.id === 'github' ? MAGENTA : GREEN, side: 'right' });
-    await library.addAuto(id, found, kinds, scan);
-    return true;
-  } finally {
-    labelling.delete(id);
+const OPEN_RULES = 3; // 认代码和数据集的规则改了就加一
+const PLACE = ['ccf', 'core', 'venue'];
+const OPEN = ['dataset', 'github'];
+const openLabels = ({ code, data }) => [
+  ...(data ? [{ id: 'dataset', name: 'Dataset', color: GREEN, side: 'right', url: typeof data === 'string' ? data : '' }] : []),
+  ...(code ? [{ id: 'github', name: 'Code', color: MAGENTA, side: 'right', url: code }] : []),
+];
+
+const labelling = new Map();
+/**
+ * 查一篇论文的自动标签。signals: { head: 首页文字, meta: { venue, year }, open: { code, data, rough } | null, doi, arxiv }，都可以没有，有标题就能查级别。
+ * 已经查定的不再查；again 为 true 时全部重来。返回 { venue: 查到没有, failed: 是不是有论文库没查成, restored: 没查到、用回了上次的 }，不用查就是 null
+ */
+async function labelPaper(id, signals, again = false) {
+  if (labelling.has(id)) {
+    if (!again) return null;
+    await labelling.get(id).catch(() => {});
   }
+  const work = findLabels(id, signals || {}, again);
+  labelling.set(id, work);
+  try {
+    return await work;
+  } finally {
+    if (labelling.get(id) === work) labelling.delete(id);
+  }
+}
+
+async function findLabels(id, { head = '', meta = null, open = null, doi = '', arxiv = '' }, again) {
+  const p = await library.findPaper(id);
+  if (!p) return null;
+  const paper = { title: p.title, doi: doi || id.match(/^doi:(.+)/)?.[1] || '', arxiv: arxiv || id.match(/^arxiv:(.+)/)?.[1] || '', head: String(head).slice(0, 12000), meta, url: p.formats.pdf?.url || p.formats.html?.url || '' };
+  const { until, auto = [] } = p.scan || {};
+  const isOf = (kinds) => (x) => kinds.includes(x.id.split(':')[0]);
+  const venueDue = (again || until === undefined || (until && until < Date.now())) && Boolean(paper.title || paper.doi || paper.arxiv);
+  const openDue = open && (again || p.scan?.open !== OPEN_RULES);
+  if (!venueDue && !openDue && !again) return null;
+  const found = [];
+  const kinds = [];
+  const scan = {};
+  const result = { venue: false, failed: false };
+  if (venueDue) {
+    const { venue, sure, preprint } = await findVenue(paper);
+    result.failed = !sure && !preprint;
+    // 有的论文库没查成，只好先当预印本：以前查到过发表信息的，以前的更准
+    const known = [...(p.labels || []), ...auto].some((x) => isOf(PLACE)(x) && x.id !== 'venue:arxiv');
+    if (venue && !(result.failed && known && venue.id === 'venue:arxiv')) {
+      result.venue = true;
+      result.failed = false;
+      kinds.push(...PLACE);
+      const rank = (kind, name, value) => value && found.push({ id: `${kind}:${value.toLowerCase()}`, name: `${name} ${value}`, color: RANK_COLORS[`${kind}:${value.toLowerCase()}`], side: 'left' });
+      rank('ccf', 'CCF', venue.ccf);
+      rank('core', 'CORE', venue.core);
+      found.push({ id: venue.id, name: venue.name, color: venueColor(venue.name), side: 'left', text: `${venue.side || ''}'${String(venue.year).slice(-2)}` });
+    } else if (again && auto.some(isOf(PLACE))) {
+      kinds.push(...PLACE);
+      found.push(...auto.filter(isOf(PLACE)));
+      result.restored = true;
+    }
+    // 预印本一个月后再看有没有发表；没查成的明天再查
+    scan.until = sure || (!result.venue && until === 0) ? 0 : Date.now() + (preprint ? 720 : 24) * HOUR;
+  }
+  if (openDue) {
+    kinds.push(...OPEN);
+    found.push(...openLabels(open));
+    scan.open = open.rough ? 0 : OPEN_RULES;
+  } else if (again) {
+    // 论文没开着，读不到原文：从原文里认出来过的照旧，没有根据的去掉，下次打开时再看原文
+    kinds.push(...OPEN);
+    if (p.scan?.open === OPEN_RULES) found.push(...auto.filter(isOf(OPEN)));
+    else {
+      const seen = await openInSaved(id);
+      const old = (p.labels || []).filter((x) => isOf(OPEN)(x) && !x.own && (x.url || (x.id === 'dataset' && seen.data)));
+      found.push(...old, ...openLabels({ code: seen.code, data: typeof seen.data === 'string' && seen.data }).filter((x) => !old.some((o) => o.id === x.id)));
+      scan.open = 0;
+    }
+  }
+  await library.addAuto(id, found, kinds, scan, again);
+  return result;
+}
+
+/** 从存下的译文里找代码和数据集。译文不如原文可靠，网址找得到的才算数 */
+async function openInSaved(id) {
+  const [keys, sources] = [await library.readKeys(id), await library.readSources([id])];
+  const saved = await chrome.storage.local.get(Object.values(keys.t).flat());
+  const text = [sources[id].abs || '', ...Object.values(saved)].filter((t) => typeof t === 'string').join('\n').replace(/<\/?[xg]\d+\/?>/g, ' ');
+  return globalThis.PT.findOpen({ text });
 }
 
 // ---------- 引用页：把被引论文加进文献库 ----------
@@ -652,8 +712,9 @@ async function refState({ paper, venue = '', year = '' }) {
   return {
     can: Boolean(cited.title),
     opens: cited.url ? 'pdf' : cited.home ? 'page' : 'search',
-    saved: p && { id: p.id, folder: folder?.id || '', path: folder?.path || '', done: Math.max(...Object.values(p.formats).map((f) => f.done || 0)) },
-    folders: folders.map(({ id, name, depth }) => ({ id, name, depth })),
+    saved: p && { id: p.id, title: p.title, folder: folder?.id || '', path: folder?.path || '', done: Math.max(...Object.values(p.formats).map((f) => f.done || 0)) },
+    folders: folders.map(({ id, name, parent }) => ({ id, name, parent })),
+    lastFolder: (await getSettings()).lastFolder,
     labels: await venueLabels(String(venue), String(year)),
   };
 }
@@ -662,6 +723,7 @@ async function refState({ paper, venue = '', year = '' }) {
 async function addRef({ paper, folder, abstract }, sender) {
   const cited = citedPaper(paper);
   if (!cited.title) throw new Error(T`这条参考文献没有认出标题`);
+  await saveSettings({ lastFolder: folder || '' });
   const id = await library.addUntranslated(cited, folder);
   if (typeof abstract === 'string' && abstract) await library.saveSource(id, { abs: abstract });
   const tell = () => sender.tab && chrome.tabs.sendMessage(sender.tab.id, { type: 'pt-library' }).catch(() => {});
@@ -670,12 +732,17 @@ async function addRef({ paper, folder, abstract }, sender) {
   return { id };
 }
 
-/** 以前译过、还没有标签的论文：发表信息查论文库，代码和数据集从存下的译文里找 */
+/** 以前译过、还没有标签的论文：发表信息查论文库，代码和数据集先从存下的译文里找，下次打开时再看原文 */
 async function labelOld(id) {
-  const [keys, sources] = [await library.readKeys(id), await library.readSources([id])];
-  const saved = await chrome.storage.local.get(Object.values(keys.t).flat());
-  const text = [sources[id].abs || '', ...Object.values(saved)].filter((t) => typeof t === 'string').join('\n').replace(/<\/?[xg]\d+\/?>/g, ' ');
-  return labelPaper(id, { open: globalThis.PT.findOpen({ text }) });
+  const { code, data } = await openInSaved(id);
+  return labelPaper(id, { open: { code, data: typeof data === 'string' && data, rough: true } });
+}
+
+/** 重新生成一篇的自动标签。signals 是正在读的这篇从页面里找到的线索；没有就只按标题查 */
+async function relabel({ id, signals }) {
+  const got = await labelPaper(id, signals, true);
+  if (!got) throw new Error(T`文献库里没有这篇论文了`);
+  return got;
 }
 
 // ---------- 备份 ----------
@@ -814,6 +881,7 @@ const api = {
   openOptions: ({ section }, sender) => openOptions(sender.tab, section),
   clearSpend: () => spend.clearSpend(),
   checkOpenAlexKey: () => checkOpenAlexKey(),
+  setRange: ({ range }) => saveSettings({ range: range === 'all' ? 'all' : 'seen' }),
   async setExplain({ on }) {
     await saveSettings({ explain: on ? 'on' : 'off' });
   },
@@ -826,7 +894,7 @@ const api = {
   paper: ({ ref, paper }) => paperInfo(cleanRef(ref), paper),
   authors: async ({ ref, paper }) => (await peopleOf(cleanRef(ref), paper)).map((p) => p.name),
   author: ({ name, ref, paper }) => lookupAuthor(String(name).slice(0, 120), cleanRef(ref), paper),
-  library: async () => ({ papers: await library.listPapers(), folders: library.folderTree(await library.listFolders()), labels: await describedLabels(), kinds: (await getSettings()).autoLabels, looseFolded: (await getSettings()).looseFolded, bytes: (await library.totalBytes()) + (await filesSize()) }),
+  library: async () => ({ papers: await library.listPapers(), recent: await library.listRecent(), folders: library.folderTree(await library.listFolders()), labels: await describedLabels(), kinds: (await getSettings()).autoLabels, looseFolded: (await getSettings()).looseFolded, lastFolder: (await getSettings()).lastFolder, bytes: (await library.totalBytes()) + (await filesSize()) }),
   async openKb(_, sender) {
     // 记下从哪篇论文过来的，知识库里给“返回论文”
     if (sender.tab && !sender.url.startsWith(chrome.runtime.getURL('options/')) && !sender.url.startsWith(KB)) await chrome.storage.session.set({ back: { tab: sender.tab.id, url: sender.tab.url, title: sender.tab.title } });
@@ -884,6 +952,12 @@ const api = {
   },
   setPaperLabel: ({ paper, id, on }) => library.setPaperLabel(paper, id, on),
   labelOld: ({ id }) => labelOld(id),
+  async keepPaper({ id, folder }) {
+    await saveSettings({ lastFolder: folder }); // 下次添加时先选中它
+    return library.keepPaper(id, folder);
+  },
+  forgetRecent: ({ ids }) => library.forgetRecent(ids),
+  relabel,
   /** 从别处点了 Code、Dataset，论文打开后来取要跳到哪里 */
   async takeSpot({ id }) {
     const { spot } = await chrome.storage.session.get('spot');
@@ -991,8 +1065,8 @@ const api = {
   },
 };
 
-const FOR_PAGES = new Set(['config', 'models', 'setModel', 'openOptions', 'setExplain', 'setLibrary', 'paper', 'authors', 'author', 'library', 'removePapers', 'restorePapers', 'openPaper', 'refState', 'addRef', 'restart',
-  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'movePaper', 'moveFolder']);
+const FOR_PAGES = new Set(['config', 'models', 'setModel', 'openOptions', 'setExplain', 'setRange', 'setLibrary', 'paper', 'authors', 'author', 'library', 'removePapers', 'restorePapers', 'openPaper', 'refState', 'addRef', 'restart',
+  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'relabel', 'keepPaper', 'forgetRecent', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'movePaper', 'moveFolder']);
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const fn = Object.hasOwn(api, msg?.api) && api[msg.api];
