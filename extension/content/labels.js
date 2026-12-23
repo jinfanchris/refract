@@ -48,13 +48,13 @@
     .chip > :is(button, span) { padding: 0 6px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
     .chip > button:hover { background: rgb(255 255 255 / .28); }
     .chip > .jump { display: inline-flex; align-items: center; flex: none; padding: 0 3px; border-left: 1px solid rgb(255 255 255 / .45); }
-    .chip.on { outline: 2px solid var(--fg); outline-offset: 1px; }`;
+    .chip.on { outline: 1.5px solid var(--fg); outline-offset: 0; }`;
 
   /**
    * act: { filter(标签 id), spot(论文, 标签 id, 网址) }
    * 点名字按它筛选，再点取消；Code、Dataset 右边的箭头跳到文中提到它的地方
    */
-  PT.labelRow = (p, lib, act) => {
+  PT.labelRow = (p, lib, act, together = false) => {
     const { left, right } = PT.labelsOf(p, lib);
     if (!left.length && !right.length) return '';
     const chip = (x) => {
@@ -72,6 +72,7 @@
       }
       return box;
     };
+    if (together) return el('div', 'chips1', ...[...left, ...right].map(chip)); // 清单里排成一行，不分左右
     return el('div', 'labels', el('span', '', ...left.map(chip)), el('span', '', ...right.map(chip)));
   };
   function paint2(node, color) {
@@ -81,33 +82,68 @@
 
   // ---------- 筛选用的一组标签 ----------
 
-  /** 筛选面板：每行一个标签，左边是带它颜色的勾选框，右边是篇数。lib.picks 是选中的 */
+  const FEW = 5; // 一类标签多的时候先显示这么多，按篇数从多到少
+
+  /**
+   * 筛选面板：每行一个标签，左边是带它颜色的勾选框，右边是篇数。lib.picks 是选中的。
+   * 会议、自建标签可能有几十个：先显示篇数最多的几个和已经选中的，其余收起来；标签多时顶上有搜索框
+   */
   PT.labelPicker = (lib, { toggle, clear, close }) => {
-    const count = (l) => lib.papers.filter((p) => PT.hasLabel(p, l, lib.labels)).length;
-    const shown = lib.labels.filter((l) => !l.gone && lib.kinds[kindOf(l.id)] !== false).map((l) => ({ l, n: count(l) })).filter((x) => x.n);
+    const papers = lib.listed;
+    const shown = lib.labels.filter((l) => !l.gone && lib.kinds[kindOf(l.id)] !== false).map((l) => ({ l, n: papers.filter((p) => PT.hasLabel(p, l, lib.labels)).length })).filter((x) => x.n);
+    const open = new Set(); // 点开看全部的类
+    let query = '';
+    const row = ({ l, n }) => {
+      const on = lib.picks.includes(l.id);
+      const box = el('i', '', on ? PT.icon('check', 12) : '');
+      Object.assign(box.style, on ? { background: l.color, borderColor: l.color, color: PT.ink(l.color) } : { borderColor: l.color });
+      const b = Object.assign(el('button', 'opt', box, el('span', '', l.name), el('em', '', String(n))), { type: 'button', title: l.full || l.name, onclick: () => {
+        toggle(l.id);
+        draw();
+      } });
+      b.setAttribute('role', 'checkbox');
+      b.setAttribute('aria-checked', on);
+      b.setAttribute('aria-label', T`${l.name}，${n} 篇`);
+      return b;
+    };
     const group = (name, kinds) => {
-      const list = shown.filter((x) => kinds.includes(kindOf(x.l.id))).sort((a, b) => (kinds[0] === 'venue' ? b.n - a.n || a.l.name.localeCompare(b.l.name) : a.l.name.localeCompare(b.l.name)));
+      const many = ['own', 'venue'].includes(kinds[0]);
+      const list = shown.filter((x) => kinds.includes(kindOf(x.l.id)) && (!query || PT.searchLabel(query, [...PT.labelNames(x.l), x.l.full || ''])))
+        .sort((x, y) => (many ? y.n - x.n : 0) || x.l.name.localeCompare(y.l.name));
       if (!list.length) return '';
-      const rows = list.map(({ l, n }) => {
-        const on = lib.picks.includes(l.id);
-        const box = el('i', '', on ? '✓' : '');
-        Object.assign(box.style, on ? { background: l.color, borderColor: l.color, color: PT.ink(l.color) } : { borderColor: l.color });
-        const b = Object.assign(el('button', 'opt', box, el('span', '', l.name), el('em', '', String(n))), { type: 'button', title: l.full || l.name, onclick: () => toggle(l.id) });
-        b.setAttribute('role', 'checkbox');
-        b.setAttribute('aria-checked', on);
-        b.setAttribute('aria-label', T`${l.name}，${n} 篇`);
-        return b;
-      });
-      const box = el('div', 'fgroup', el('div', 'fname', name), ...rows);
+      const folds = many && !query && list.length > FEW + 1; // 只多一个就不值得收
+      const some = folds && !open.has(name) ? list.filter((x, i) => i < FEW || lib.picks.includes(x.l.id)) : list;
+      const more = folds && (open.has(name) || some.length < list.length) && Object.assign(el('button', 'more', open.has(name) ? T`收起` : T`显示其余 ${list.length - some.length} 个`), { type: 'button', onclick: () => {
+        if (!open.delete(name)) open.add(name);
+        draw();
+      } });
+      const box = el('div', 'fgroup', el('div', 'fname', name), ...some.map(row), more || '');
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', name);
       return box;
     };
     const x = Object.assign(el('button', 'x', '✕'), { type: 'button', onclick: close });
     x.setAttribute('aria-label', T`关闭`);
-    const wipe = Object.assign(el('button', 'wipe', T`清除`), { type: 'button', onclick: clear, hidden: !lib.picks.length });
-    const all = [group(T`我的标签`, ['own']), group(T`级别`, ['ccf', 'core']), group(T`会议和期刊`, ['venue']), group(T`公开的资源`, OPEN)].filter(Boolean);
-    return [el('div', 'fhead', el('b', '', T`按标签筛选`), wipe, x), el('div', 'fbody', ...(all.length ? all : [el('div', 'note', T`还没有标签`)]))];
+    const wipe = Object.assign(el('button', 'wipe', T`清除`), { type: 'button', onclick: () => {
+      clear();
+      draw();
+    } });
+    const find = Object.assign(el('input', 'fseek'), { type: 'search', placeholder: T`查找标签或会议`, hidden: shown.length <= 12, oninput: () => {
+      query = find.value.trim();
+      body.scrollTop = 0;
+      draw();
+    } });
+    find.setAttribute('aria-label', T`查找标签或会议`);
+    const body = el('div', 'fbody');
+    const draw = () => {
+      const top = body.scrollTop;
+      const all = [group(T`我的标签`, ['own']), group(T`级别`, ['ccf', 'core']), group(T`会议和期刊`, ['venue']), group(T`公开的资源`, OPEN)].filter(Boolean);
+      body.replaceChildren(...(all.length ? all : [el('div', 'fnone', shown.length ? T`没有匹配的标签` : T`还没有标签`)]));
+      body.scrollTop = top;
+      wipe.hidden = !lib.picks.length;
+    };
+    draw();
+    return [el('div', 'fhead', el('b', '', T`按标签筛选`), wipe, x), find, body];
   };
 
   // ---------- 管理面板 ----------

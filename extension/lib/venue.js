@@ -198,7 +198,9 @@ const shortName = (name, short) => {
 export async function findVenue(paper) {
   const done = ({ venue, side, year }, sure = true) => ({ sure, venue: { id: `venue:${plain(venue.abbr)}`, name: venue.abbr, year, ...(side ? { side } : { ccf: venue.ccf, core: venue.core }) } });
   const head = fromUrl(paper.url || '') || fromHead(paper.head || '');
-  if (head) return done(head);
+  // 有的预印本里留着模板的示例（“SIGCOMM’18, August 21-23, 2018, Budapest”）：比放上 arXiv 还早两年以上的不信
+  const posted = Number(paper.arxiv?.match(/^(\d\d)\d\d\./)?.[1] ?? NaN);
+  if (head && !(head.year < full(posted) - 1)) return done(head);
   const meta = paper.meta?.venue && matchVenue(paper.meta.venue);
   if (meta) return done({ ...meta, year: yearOf(paper.meta.year) || yearOf(paper.meta.venue) });
 

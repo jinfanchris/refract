@@ -320,7 +320,7 @@
     }, () => {});
   }
 
-  // ---------- 划词和引用需要的上下文 ----------
+  // ---------- 引用所在的那段话 ----------
 
   const atomText = (seg) => (i) => {
     const a = seg.atoms[i];
@@ -334,19 +334,12 @@
     return best;
   }
 
-  function contextOf(node) {
+  /** 这个位置所在的那段话 */
+  function passageAt(node) {
     const seg = segmentAt(node);
-    if (!seg) {
-      const el = isElement(node) ? node : node.parentElement;
-      return { passage: textOf(el.closest('p, li, td, th, figcaption, blockquote, dd, h1, h2, h3, h4') || el).slice(0, 3000) };
-    }
-    const i = segments.indexOf(seg);
-    return {
-      passage: sourceOf(seg),
-      translation: seg.translation ? PT.fillTokens(seg.translation, atomText(seg)).slice(0, 3000) : '',
-      before: sourceOf(segments[i - 1]).slice(-800),
-      after: sourceOf(segments[i + 1]).slice(0, 800),
-    };
+    if (seg) return sourceOf(seg);
+    const el = isElement(node) ? node : node.parentElement;
+    return textOf(el.closest('p, li, td, th, figcaption, blockquote, dd, h1, h2, h3, h4') || el).slice(0, 3000);
   }
 
   let side = null;
@@ -402,8 +395,6 @@
     ref.entry.animate?.([{ backgroundColor: 'rgb(255 214 74 / .55)' }, { backgroundColor: 'transparent' }], { duration: 1800 });
   }
 
-  let explainOn = false;
-
   function startSide(context, config) {
     markCites();
     side = new PT.Side({ top: PT.BAR_HEIGHT, paper: context, onLayout: (_, anchor) => layout(anchor), onJump: jumpTo });
@@ -421,23 +412,10 @@
     }, { capture: true, passive: true, signal: side.abort.signal });
     side.bindCites(document, (t) => {
       const node = t.closest?.('a[data-pt-ref]');
-      return node && { node, refs: node.dataset.ptRef.split(' ').map((i) => refs[i]), passage: () => contextOf(node).passage };
+      return node && { node, refs: node.dataset.ptRef.split(' ').map((i) => refs[i]), passage: () => passageAt(node) };
     });
     const self = { title: context.title, raw: context.title, doi: doiOf(), arxiv: PT.arxivId(here) || metaOf('citation_arxiv_id') };
     bindAuthors(self);
-    explainOn = config.explain;
-    panel.setExplain(explainOn);
-    PT.watchSelection({
-      root: document,
-      signal: side.abort.signal,
-      enabled: () => explainOn,
-      onSelect: (sel) => {
-        const range = sel.getRangeAt(0);
-        const who = PT.whoIs(people, sel.toString());
-        if (who) return side.openAuthor(who, self, range); // 划的是作者名：直接查人，不用模型
-        side.explain({ selection: PT.joinLines(sel.toString()).slice(0, 3000), ...contextOf(range.startContainer) }, range);
-      },
-    });
   }
 
   // ---------- 启动 ----------
@@ -480,12 +458,8 @@
     },
     onModel: (anchor) => models.toggle(anchor),
     onMore: (anchor) => more.toggle(anchor),
+    onNote: () => side?.openNotes(PT.selectedText()),
     onRange: (range) => job && PT.chooseRange(job, range),
-    onExplain: () => {
-      explainOn = !explainOn;
-      panel.setExplain(explainOn);
-      PT.api('setExplain', { on: explainOn });
-    },
     onClose: close,
   });
 
@@ -597,7 +571,7 @@
       needs: () => (s) => rank(s) <= 2.5 * innerHeight, // 网页没有页：提前译好后面两屏多，差不多就是一页
       mode,
       signals,
-      paper: { url: here, title: context.title, doi: doiOf(), arxiv: metaOf('citation_arxiv_id'), format: 'html', refs: refs.map((r) => r.title) },
+      paper: { url: here, title: context.title, doi: doiOf(), arxiv: metaOf('citation_arxiv_id'), format: 'html', refs: refs.map((r) => r.title), refInfo: PT.refInfo(refs) },
       onSegment: (seg, text) => {
         seg.translation = text;
         build(seg, text);

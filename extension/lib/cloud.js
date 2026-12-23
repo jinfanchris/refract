@@ -32,8 +32,8 @@ export async function packPaper(id) {
   const [library, keys, sources] = [await readLibrary(), await readKeys(id), await readSources([id])];
   const p = library[id];
   if (!p) return null;
-  const { title, name, added, at, tags, gist, labels, labelOff, scan, formats } = p;
-  return { v: 1, id, mod: modOf(p), ...(p.era ? { era: p.era } : {}), meta: { title, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
+  const { title, authors, authorCount, name, added, at, tags, gist, labels, labelOff, scan, formats } = p;
+  return { v: 1, id, mod: modOf(p), ...(p.era ? { era: p.era } : {}), meta: { title, authors, authorCount, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
 }
 
 const joinNotes = (mine = '', theirs = '', theirsNewer) => {

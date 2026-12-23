@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 // 设置项对应的控件；界面里 model 是分区的名字，所以模型名的输入框叫 modelName
 const FIELD_ID = { model: 'modelName' };
 const field = (f) => $(FIELD_ID[f] || f);
-const FIELDS = ['baseUrl', 'apiKey', 'model', 'extraBody', 'claudeModel', 'codexModel', 'agyModel', 'lang', 'pdfFont', 'concurrency', 'range', 'explain', 'ui', 'openalexKey'];
+const FIELDS = ['baseUrl', 'apiKey', 'model', 'extraBody', 'claudeModel', 'codexModel', 'agyModel', 'lang', 'pdfFont', 'concurrency', 'range', 'ui', 'openalexKey'];
 
 export async function api(name, args = {}) {
   const r = await chrome.runtime.sendMessage({ api: name, ...args });

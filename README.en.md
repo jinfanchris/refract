@@ -22,7 +22,7 @@
 
 <br>
 
-**Refract is a Chrome extension for reading papers.** Click the icon and the whole paper is in your language, with the same layout. Select anything you don't follow, click any citation or author, and see at a glance whether the code and data are public.
+**Refract is a Chrome extension for reading papers.** Click the icon and the whole paper is in your language, with the same layout. Click any citation or author to learn more, and see at a glance whether the code and data are public.
 
 <img src="docs/images/compare-en.webp" alt="The same page side by side: English on the left, Chinese on the right, identical layout">
 
@@ -33,7 +33,6 @@
 - **Full translation, same layout.** Works on web pages and PDFs. Equations, figures, code and citation marks stay as they are, so there's no second window to compare against.
 - **Use the plan you already pay for.** Claude, ChatGPT and Gemini (Antigravity) work through your own local sign-in, with no API key to buy. Any OpenAI-compatible API works too: DeepSeek, OpenRouter, Ollama and others.
 - **Translate once, keep it in almost no space.** The full translation of a 23-page paper is **58 KB**. Its PDF is 0.9 MB. Reopen it any time without spending another token.
-- **Select to explain.** Not a dictionary entry, but what the phrase means in this paper.
 - **Click a citation.** See what that paper is about and why it's cited right here, without scrolling to [27] or opening a search tab.
 - **Click an author.** Affiliation, citations, h-index, top papers, homepage and Google Scholar.
 - **Finds code and data for you.** Papers with public code or datasets are labelled, and one click takes you to the sentence that says so. Venue, CCF and CORE ranks come along too.
@@ -46,7 +45,6 @@
 | Reading a paper | Before | With Refract |
 | --- | --- | --- |
 | The text itself | Copy a paragraph, switch to a translator, find your place again | It's translated where it stands |
-| A concept | A literal translation | Select it and get it explained in context |
 | A citation | Scroll to the end, then search for the title and abstract | One click |
 | An author | Search the name and rule out namesakes | One click |
 | Code and data | Search the text for "github" and "dataset" | A label tells you |
@@ -68,24 +66,31 @@
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
-<img src="docs/images/explain-en.webp" alt="Selecting a sentence explains it in context">
-<h3>Explained in context</h3>
-<p>Select text in the original or the translation. Answers are saved, so the same question is never asked twice.</p>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/code-en.webp" alt="Clicking the arrow next to Code jumps to the sentence that mentions it">
+<td colspan="2" align="center">
+<img src="docs/images/code-en.webp" width="50%" alt="Clicking the arrow next to Code jumps to the sentence that mentions it">
 <h3>Is the code public? Look at the label</h3>
 <p>Code, datasets, CCF and CORE ranks, venue and year are labelled automatically. Click a label to filter your whole library.</p>
 </td>
 </tr>
 </table>
 
-<img src="docs/images/library-en.webp" alt="Knowledge graph grouped by folder, with lines for citations">
+<img src="docs/images/library-en.webp" alt="Knowledge base with folders on the left, a paper list in the middle, and details and notes on the right">
 
-<p align="center"><b>Your reading connects itself.</b> See who cites whom and which ideas keep coming up.<br>Nested folders, labels, notes, a recycle bin, cloud-folder backup and Markdown export are all included.</p>
+<p align="center"><b>Everything you've read, in one list.</b> Pick a folder on the left and see its papers, one line each. Sort and filter by author, year or label.<br>Take notes as you read and copy BibTeX in one click. Nested folders, a recycle bin, cloud-folder backup and Markdown export are all included.</p>
 
 <table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/lineage-en.webp" alt="Papers ordered by year, with arcs connecting citations">
+<h3>Who cites whom, year by year</h3>
+<p>Follow the arcs to see how a field got here. Point at a paper to light up what it cites and what cites it.</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/missing-en.webp" alt="References shared by several papers in the library that haven't been added yet">
+<h3>See which papers you're missing</h3>
+<p>References that your papers keep citing but your library doesn't have, sorted by count. Click Add to save one.</p>
+</td>
+</tr>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/models-en.webp" alt="Settings page with Claude Code, ChatGPT and Antigravity signed in, plus an OpenAI-compatible API">
@@ -189,12 +194,13 @@ Don't remove the extension first: removing it deletes the local library.
 | Translate a paper | Open its PDF or full-text HTML and click the icon. The translation opens in a new tab |
 | Translate the whole paper at once | Switch the toolbar from “On demand” to “Full” |
 | Switch between original and translation | Click the icon again on the translated page, or use the toolbar switch |
-| Understand a sentence | Select it |
 | Check a citation | Hover for a summary, click for an introduction and the reason it's cited |
 | Save a citation | Click "Add to library" and choose a folder. It's translated only when you open it and click "Translation" |
 | Look up an author | Click the name |
+| Take notes | Select a passage and click Notes in the toolbar. It's quoted with its page number |
 | Change models | Click the model name in the toolbar |
 | Find a paper you've read | Search the library by title, label or concept. `SIGIR 2023` and `SIGIR'23` both work |
+| Cite a paper | Choose Copy BibTeX in the paper's ⋯ menu. In the knowledge base you can select several at once |
 | Open the knowledge base | Click the icon on an abstract page or any page that isn't a paper |
 
 A [detailed guide](docs/guide.md) is available in Chinese.

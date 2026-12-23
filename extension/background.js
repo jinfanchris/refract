@@ -5,6 +5,7 @@ import './lib/i18n.js';
 import { getSettings, saveSettings, isConfigured, activeModel, LOCAL } from './lib/settings.js';
 import { systemPrompt, userPrompt, SegmentParser, ASK, ASK_VERSION, withoutThinking, speaks } from './lib/prompt.js';
 import { streamOpenAI, listModels } from './lib/openai.js';
+import { bibtex } from './lib/cite.js';
 import { restartHost, streamLocal, localStatus, setupLocal, loginLocal, logoutLocal, cloudCall, NEED } from './lib/local.js';
 import { keyFor, refKeyFor, read, write } from './lib/cache.js';
 import * as library from './lib/library.js';
@@ -62,7 +63,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 
 // 从文件夹加载的插件，文件改了以后后台还是旧的，要重新加载才会更新。
 // 加载时记下后台代码的指纹，之后和磁盘上的比，不一样就提醒用户重新加载。
-const CODE = ['background.js', ...['authors', 'build', 'cache', 'cloud', 'errors', 'files', 'library', 'local', 'openai', 'papers', 'prompt', 'settings', 'signals', 'venue', 'venues', 'candy', 'names', 'i18n', 'words-tw', 'words-en', 'markdown'].map((n) => `lib/${n}.js`)];
+const CODE = ['background.js', ...['authors', 'build', 'cache', 'cite', 'cloud', 'errors', 'files', 'library', 'local', 'openai', 'papers', 'prompt', 'settings', 'signals', 'venue', 'venues', 'candy', 'names', 'i18n', 'words-tw', 'words-en', 'markdown'].map((n) => `lib/${n}.js`)];
 
 async function fingerprint() {
   const parts = await Promise.all(CODE.map((f) => fetch(chrome.runtime.getURL(f)).then((r) => r.text())));
@@ -385,8 +386,9 @@ chrome.runtime.onConnect.addListener((port) => {
   const tell = () => chrome.tabs.sendMessage(port.sender.tab.id, { type: 'pt-library' }).catch(() => {});
   // 论文一打开就存下摘要、按标题查标签，不等翻译，也不用模型。做过的不会重做
   const enter = async (id, { abstract, signals, paper }) => {
-    await library.saveSource(id, { abs: abstract, refs: paper.refs });
+    await library.saveSource(id, { abs: abstract, refs: paper.refs, info: paper.refInfo });
     if (await labelPaper(id, { ...signals, doi: paper.doi, arxiv: paper.arxiv })) tell();
+    await saveAuthors(id, paper.people);
   };
   port.onDisconnect.addListener(() => {
     running.forEach((c) => c.abort());
@@ -438,7 +440,7 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// ---------- 划词解释、论文介绍 ----------
+// ---------- 论文介绍 ----------
 
 const clip = (o, max) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v.slice(0, max)]));
 
@@ -450,12 +452,11 @@ function serveAsk(port) {
   port.onMessage.addListener(async ({ kind, payload }) => {
     send({ type: 'start' }); // 页面靠这一条确认后台认识这种请求
     try {
-      const answer = { explain, paper: introduce }[kind];
-      if (!answer) return;
+      if (kind !== 'paper') return;
       const settings = await getSettings();
       if (!isConfigured(settings)) throw new LlmError(T`还没有选择翻译模型`, { code: 'config', fatal: true });
       const p = clip(payload, 6000);
-      send({ type: 'done', text: await answer(p, settings, ctl.signal, (text) => send({ type: 'text', text })) });
+      send({ type: 'done', text: await introduce(p, settings, ctl.signal, (text) => send({ type: 'text', text })) });
     } catch (e) {
       if (e.name !== 'AbortError') send({ type: 'error', message: e.message || String(e), code: e.code });
     }
@@ -483,23 +484,10 @@ async function ask({ system, user: question }, tag, settings, signal, onText) {
   }
 }
 
-// 解释和介绍的缓存不分模型：问过一次就一直用，换模型也不重问
+// 介绍的缓存不分模型：问过一次就一直用，换模型也不重问
 async function remember(paper, key, text) {
   await write(key, text);
   if (paper) library.addExtra(paper, key, text.length * 3);
-}
-
-async function explain(p, settings, signal, onText) {
-  const question = ASK.explain(p, settings.lang);
-  const key = await keyFor(`explain${ASK_VERSION}|${settings.lang}`, question.user);
-  const hit = await read(key);
-  if (hit) return hit;
-  // 缓存按完整的问题认，以前问过的还能用；真正发出去的只带用得上的部分
-  const inTranslation = p.translation && !p.passage?.includes(p.selection);
-  const brief = ASK.explain({ ...p, abstract: (p.abstract || '').slice(0, 500), before: (p.before || '').slice(-300), after: (p.after || '').slice(0, 300), translation: inTranslation ? p.translation : '' }, settings.lang);
-  const text = await ask(brief, { kind: 'explain', paper: p.paper }, settings, signal, onText);
-  await remember(p.paper, key, text);
-  return text;
 }
 
 // 介绍跟着被引论文走，在哪篇里看过都不用再问；“为什么引用”跟着这一处的段落走
@@ -555,7 +543,7 @@ async function assignPapers() {
   return { placed, left: loose.length - placed.length };
 }
 
-/** 给还没有概念的论文提取概念和一句话概括，知识库的图谱和索引要用 */
+/** 给还没有概念的论文提取概念和一句话概括，知识库的详情和“主题相近的”要用 */
 async function extractConcepts(ids) {
   const todo = (await library.listPapers()).filter((p) => ids.includes(p.id) && !p.tags && p.title);
   const used = new Map();
@@ -563,7 +551,7 @@ async function extractConcepts(ids) {
   const field = (text, tag) => text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1].trim() || '';
   let count = 0;
   await askInBatches('concept', todo, 12, (papers, lang) => ASK.concepts({ papers, tags: [...used].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([t]) => t) }, lang), async (rows) => {
-    const results = rows.map(({ id, text }) => ({ id, gist: field(text, 'gist').slice(0, 300), tags: [...new Set(field(text, 'tags').split(/[;；]/).map((t) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 8) }));
+    const results = rows.map(({ id, text }) => ({ id, gist: field(text, 'gist').replace(/([\u4e00-\u9fff])(?=[A-Za-z0-9])|([A-Za-z0-9%])(?=[\u4e00-\u9fff])/g, '$1$2 ').slice(0, 300), tags: [...new Set(field(text, 'tags').split(/[;；]/).map((t) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 8) }));
     results.flatMap((r) => r.tags).forEach((t) => used.set(t, (used.get(t) || 0) + 1));
     await library.saveConcepts(results);
     count += results.length;
@@ -610,6 +598,9 @@ async function labelPaper(id, signals, again = false) {
   }
 }
 
+/** 发表年份比放上 arXiv 还早两年以上：是以前从论文模板的示例里认错的，不能信 */
+const misdated = (p) => Boolean(p.labels?.some((l) => l.id.startsWith('venue:') && !l.own && Number(l.text?.match(/(\d\d)$/)?.[1]) < Number(p.id.match(/^arxiv:(\d\d)\d\d\./)?.[1]) - 1));
+
 async function findLabels(id, { head = '', meta = null, open = null, doi = '', arxiv = '' }, again) {
   const p = await library.findPaper(id);
   if (!p) return null;
@@ -627,7 +618,7 @@ async function findLabels(id, { head = '', meta = null, open = null, doi = '', a
     const { venue, sure, preprint } = await findVenue(paper);
     result.failed = !sure && !preprint;
     // 有的论文库没查成，只好先当预印本：以前查到过发表信息的，以前的更准
-    const known = [...(p.labels || []), ...auto].some((x) => isOf(PLACE)(x) && x.id !== 'venue:arxiv');
+    const known = !misdated(p) && [...(p.labels || []), ...auto].some((x) => isOf(PLACE)(x) && x.id !== 'venue:arxiv');
     if (venue && !(result.failed && known && venue.id === 'venue:arxiv')) {
       result.venue = true;
       result.failed = false;
@@ -636,13 +627,13 @@ async function findLabels(id, { head = '', meta = null, open = null, doi = '', a
       rank('ccf', 'CCF', venue.ccf);
       rank('core', 'CORE', venue.core);
       found.push({ id: venue.id, name: venue.name, color: venueColor(venue.name), side: 'left', text: `${venue.side || ''}'${String(venue.year).slice(-2)}` });
-    } else if (again && auto.some(isOf(PLACE))) {
+    } else if (again && !misdated(p) && auto.some(isOf(PLACE))) {
       kinds.push(...PLACE);
       found.push(...auto.filter(isOf(PLACE)));
       result.restored = true;
     }
-    // 预印本一个月后再看有没有发表；没查成的明天再查
-    scan.until = sure || (!result.venue && until === 0) ? 0 : Date.now() + (preprint ? 720 : 24) * HOUR;
+    // 预印本一个月后再看有没有发表；没查成的一小时后再查（多半是论文库限流）
+    scan.until = sure || (!result.venue && until === 0) ? 0 : Date.now() + (preprint ? 720 : 1) * HOUR;
   }
   if (openDue) {
     kinds.push(...OPEN);
@@ -661,6 +652,54 @@ async function findLabels(id, { head = '', meta = null, open = null, doi = '', a
   }
   await library.addAuto(id, found, kinds, scan, again);
   return result;
+}
+
+/** 记下作者。onCover 是论文上写着的名字，论文库没有收录时用 */
+async function saveAuthors(id, onCover = []) {
+  const p = await library.findPaper(id);
+  if (!p || p.authorCount) return;
+  const people = await peopleOf(cleanRef({ title: p.title, raw: p.title, doi: id.match(/^doi:(.+)/)?.[1] || '', arxiv: id.match(/^arxiv:(.+)/)?.[1] || '' })).catch(() => []);
+  await library.setAuthors(id, people.length ? people.map((x) => x.name) : onCover);
+}
+
+let tidying = false;
+/** 打开知识库时在后台补：到了时间该重查发表信息的、还没有作者的。一次最多十来篇，慢慢查，不挤占论文库 */
+async function tidyUp() {
+  if (tidying) return;
+  tidying = true;
+  try {
+    const due = (p) => misdated(p) || (p.scan?.until && p.scan.until < Date.now());
+    const list = (await library.listPapers()).filter((p) => p.title && (due(p) || (!p.authorCount && /^(arxiv|doi):/.test(p.id)))).slice(0, 12);
+    for (const p of list) {
+      if (due(p)) await labelPaper(p.id, {}, misdated(p)).catch(() => {});
+      await saveAuthors(p.id).catch(() => {});
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+  } finally {
+    tidying = false;
+  }
+}
+
+/** 几篇论文的 BibTeX */
+async function bibtexOf({ ids }) {
+  const own = await describedLabels();
+  const out = [];
+  for (const id of ids.slice(0, 200)) {
+    const p = await library.findPaper(id);
+    if (!p) continue;
+    const at = p.labels?.find((l) => l.id.startsWith('venue:')) || p.scan?.auto?.find((l) => l.id.startsWith('venue:'));
+    const yy = at?.text?.match(/(\d\d)$/)?.[1] || id.match(/^arxiv:(\d\d)\d\d\./)?.[1];
+    // 研讨会这类写着“ W”的，发表处不能写成主会
+    out.push(await bibtex(p, { venue: at && !/[A-Z]/i.test(at.text || '') ? own.find((l) => l.id === at.id)?.name || '' : '', year: yy ? (yy > 60 ? 1900 : 2000) + Number(yy) : '' }));
+  }
+  return out.join('\n\n');
+}
+
+/** 知识库“该读什么”里的一篇，只知道标题：先查到它是哪篇，再放进文献库 */
+async function addByTitle({ title, folder }, sender) {
+  const got = await paperInfo(cleanRef({ title, raw: title })).catch(() => null);
+  const info = got?.info || got || {};
+  return addRef({ paper: { title: info.title || title, doi: info.doi || '', arxiv: info.arxiv || '', pdf: info.pdf || '', url: info.url || '' }, folder, abstract: info.abstract }, sender);
 }
 
 /** 从存下的译文里找代码和数据集。译文不如原文可靠，网址找得到的才算数 */
@@ -728,7 +767,7 @@ async function addRef({ paper, folder, abstract }, sender) {
   if (typeof abstract === 'string' && abstract) await library.saveSource(id, { abs: abstract });
   const tell = () => sender.tab && chrome.tabs.sendMessage(sender.tab.id, { type: 'pt-library' }).catch(() => {});
   tell();
-  labelPaper(id, cited).then((done) => done && tell(), () => {});
+  labelPaper(id, cited).then((done) => done && tell(), () => {}).then(() => saveAuthors(id)).catch(() => {});
   return { id };
 }
 
@@ -876,15 +915,12 @@ const api = {
     const s = await getSettings();
     // Codex 和 Antigravity 并发高了会被限流，条款也不鼓励大量并发
     const concurrency = ['codex', 'agy'].includes(s.provider) ? Math.min(2, s.concurrency) : s.concurrency;
-    return { concurrency, range: s.range, provider: s.provider, model: activeModel(s), lang: s.lang, pdfFont: s.pdfFont, explain: s.explain === 'on', library: s.library === 'open', libraryWidth: s.libraryWidth, build: globalThis.PT_BUILD, stale: await isStale() };
+    return { concurrency, range: s.range, provider: s.provider, model: activeModel(s), lang: s.lang, pdfFont: s.pdfFont, library: s.library === 'open', libraryWidth: s.libraryWidth, build: globalThis.PT_BUILD, stale: await isStale() };
   },
   openOptions: ({ section }, sender) => openOptions(sender.tab, section),
   clearSpend: () => spend.clearSpend(),
   checkOpenAlexKey: () => checkOpenAlexKey(),
   setRange: ({ range }) => saveSettings({ range: range === 'all' ? 'all' : 'seen' }),
-  async setExplain({ on }) {
-    await saveSettings({ explain: on ? 'on' : 'off' });
-  },
   async setLibraryWidth({ width }) {
     await saveSettings({ libraryWidth: Math.max(180, Math.min(560, Math.round(width))) });
   },
@@ -943,7 +979,14 @@ const api = {
   movePaper: ({ id, folder, before }) => library.movePaper(id, folder, before),
   moveFolder: ({ id, parent, before }) => library.moveFolder(id, parent, before),
   setTags: ({ id, tags }) => library.setTags(id, tags),
-  setNotes: ({ id, notes }) => library.setNotes(id, notes),
+  setNotes: ({ id, notes }) => library.setNotes(id, String(notes)),
+  getNotes: async ({ id }) => ({ notes: (await library.readSources([id]))[id].notes || '', kept: Boolean((await library.readLibrary())[id]) }),
+  bibtex: bibtexOf,
+  addByTitle,
+  tidyUp: () => tidyUp(),
+  async setKbWidth({ width }) {
+    await saveSettings({ kbWidth: Math.max(180, Math.min(420, Math.round(width))) });
+  },
   assignPapers: () => assignPapers(),
   extractConcepts: ({ ids }) => extractConcepts(ids),
   labels: () => describedLabels(),
@@ -1074,8 +1117,8 @@ const api = {
   },
 };
 
-const FOR_PAGES = new Set(['config', 'models', 'setModel', 'openOptions', 'setExplain', 'setRange', 'setLibrary', 'paper', 'authors', 'author', 'library', 'removePapers', 'restorePapers', 'openPaper', 'refState', 'addRef', 'restart',
-  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'relabel', 'keepPaper', 'forgetRecent', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'movePaper', 'moveFolder']);
+const FOR_PAGES = new Set(['config', 'models', 'setModel', 'openOptions', 'setRange', 'setLibrary', 'paper', 'authors', 'author', 'library', 'removePapers', 'restorePapers', 'openPaper', 'refState', 'addRef', 'restart',
+  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'relabel', 'setNotes', 'getNotes', 'bibtex', 'keepPaper', 'forgetRecent', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'movePaper', 'moveFolder']);
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const fn = Object.hasOwn(api, msg?.api) && api[msg.api];

@@ -89,6 +89,13 @@
     return { raw, authors, title, venue, year, suffix, doi, arxiv, url };
   };
 
+  /** 参考文献的年份和第一作者：{ 标题: '2017|Vaswani et al.' }，知识库列出还没收的文献时用 */
+  PT.refInfo = (refs) => Object.fromEntries(refs.filter((r) => r.title).map((r) => {
+    const names = (r.authors || '').split(/,\s*(?:and\s+)?|\s+and\s+|;\s*/).filter((x) => /\p{L}{2}/u.test(x) && !/^et al/i.test(x));
+    const first = names[0]?.replace(/\s+et al\.?$/i, '').replace(/\b(\p{Lu}\.[\s-]?)+/gu, '').trim() || '';
+    return [r.title.slice(0, 140), `${r.year || ''}|${first ? `${first.split(/\s+/).at(-1)}${names.length > 1 || /et al/i.test(r.authors) ? ' et al.' : ''}` : ''}`];
+  }));
+
   /** 去掉年份、页码、卷号等零碎，只留下会议或期刊名 */
   PT.shortVenue = (ref) => {
     if (/arxiv|^corr\b/i.test(ref.venue) || (!ref.venue && ref.arxiv)) return 'arXiv';

@@ -1,4 +1,5 @@
-// 文献库：按多级文件夹排列的论文树，每篇下面是标签。阅读时放在左侧（可收起），知识库页面里也用它做导航。
+// 文献库：按多级文件夹排列的论文树，每篇下面是标签。阅读时放在左侧（可收起）。
+// 知识库页面里也用它，那里只列文件夹，论文在右边的清单里。
 (() => {
   const PT = (globalThis.PT ||= {});
   const { el } = PT;
@@ -10,6 +11,19 @@
     return d.toLocaleDateString(T.locale(), { year: sameYear ? undefined : 'numeric', month: 'long', day: 'numeric' });
   };
   PT.paperName = (p) => p.title || p.name || Object.values(p.formats)[0].url;
+  /** 发表的年份；没查到发表处的看 arXiv 编号。不知道就是 '' */
+  PT.yearOf = (p) => {
+    const at = [...(p.labels || []), ...(p.scan?.auto || [])].find((l) => l.id.startsWith('venue:') && /\d\d$/.test(l.text || ''));
+    const yy = at?.text.match(/(\d\d)$/)[1] || p.id.match(/^arxiv:(\d\d)\d\d\./)?.[1];
+    return yy ? (yy > 60 ? 1900 : 2000) + Number(yy) : '';
+  };
+  /** 清单里的作者：Vaswani et al.；whole 时列出记着的名字 */
+  PT.byline = (p, whole = false) => {
+    const names = p.authors || [];
+    if (whole) return names.length < p.authorCount ? T`${names.join(', ')} 等 ${p.authorCount} 人` : names.join(', ');
+    const last = (n) => (/^[\x00-\u024f]+$/.test(n) ? n.replace(/,? (Jr\.?|Sr\.?|I{2,3}|IV)$/, '').split(' ').at(-1) : n);
+    return p.authorCount > 2 ? `${last(names[0])} et al.` : names.map(last).join(', ');
+  };
   PT.latestFormat = (p) => Object.entries(p.formats).sort((a, b) => b[1].at - a[1].at)[0][0];
 
   const CSS = () => `${PT.BASE_CSS}${PT.LABEL_CSS}${PT.LABEL_SHEET_CSS}
@@ -37,7 +51,7 @@
     .active .chip > span:last-child { font-size: 10px; opacity: .75; }
     .clear { padding: 1px 4px; color: var(--link); }
     .clear:hover { background: none; text-decoration: underline; }
-    .menu.wide { display: flex; flex-direction: column; width: 244px; max-width: none; max-height: min(480px, 72vh); padding: 0; overflow: hidden; border-radius: 12px; box-shadow: 0 14px 44px rgb(0 0 0 / .2); }
+    .menu.wide { display: flex; flex-direction: column; width: 244px; max-width: none; padding: 0; overflow: hidden; border-radius: 12px; box-shadow: 0 14px 44px rgb(0 0 0 / .2); }
     .fhead { flex: none; display: flex; align-items: center; gap: 2px; padding: 9px 8px 9px 16px; border-bottom: 1px solid var(--line); }
     .fhead b { flex: 1; font-size: 13px; }
     .menu .fhead button { display: block; width: auto; padding: 3px 8px; font-size: 12.5px; }
@@ -47,7 +61,12 @@
     .fbody { overflow: auto; overscroll-behavior: contain; padding: 4px 8px 10px; }
     .fname { padding: 10px 8px 3px; color: var(--dim); font-size: 11.5px; }
     .menu button.opt { display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; }
-    .opt i { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin: 0; border: 2px solid; border-radius: 5px; font: 800 9px/1 system-ui, sans-serif; }
+    /* 写成 .menu .opt i，才盖得过下面菜单里小色块的 .menu i */
+    .menu .opt i { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0; border: 2px solid; border-radius: 5px; }
+    .opt i svg { flex: none; display: block; stroke-width: 2.4; }
+    .menu .fseek { flex: none; margin: 10px 12px 2px; padding: 6px 10px; }
+    .menu button.more { width: auto; margin-left: 26px; padding: 5px 8px; color: var(--link); font-size: 12.5px; }
+    .fnone { padding: 14px 8px; color: var(--dim); }
     .opt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
     .opt em { flex: none; color: var(--dim); font: 400 11.5px/1 var(--mono); }
     .opt[aria-checked=true] span { font-weight: 600; }
@@ -59,6 +78,23 @@
     .folder .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .folder svg { flex: none; width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.8; transition: transform .12s; }
     .folder [aria-expanded=true] svg { transform: rotate(90deg); }
+    /* 知识库左栏：每行一个文件夹，都是 32 像素高 */
+    .place { align-items: center; height: 32px; margin: 1px 8px 0; padding: 0 30px 0 calc(var(--depth, 0) * 16px); border-radius: 7px; }
+    .place > button.name { height: 100%; gap: 7px; padding: 0; font-weight: 400; }
+    .place > .fold { display: inline-flex; flex: none; padding: 6px 4px; margin-right: 1px; }
+    .place > .fold:hover { background: none; }
+    .place > .fold[hidden] { display: inline-flex !important; visibility: hidden; }
+    .place > button.name svg { width: 15px; height: 15px; stroke: var(--dim); stroke-width: 1.5; transform: none; }
+    .place .label { flex: 1; }
+    .place .count { position: absolute; right: 9px; }
+    .place:hover .dots ~ .count, .place:has(.dots[aria-expanded=true]) .count { opacity: 0; }
+    .place .dots { right: 3px; top: 4px; }
+    .place.on { background: var(--hover); }
+    .place.on > button.name { font-weight: 600; }
+    .place.on > button.name svg { stroke: var(--accent); }
+    .place input { margin: 0; }
+    .ptitle { flex: 1; font-size: 14px; font-weight: 600; }
+    .gap { height: 9px; }
     .count { color: var(--dim); font: 400 11px/1.4 var(--mono); }
     .folder input { flex: 1; min-width: 0; margin: 3px 0; padding: 4px 8px; }
     .drop { background: var(--hover); box-shadow: inset 0 0 0 2px var(--accent); }
@@ -118,11 +154,11 @@
      * url       正在看的论文
      * width     宽度，可以拖右边框改
      * onLayout  展开、收起或改变宽度后调用
-     * onPick    (paper) 点论文时调用；不给就直接打开它
-     * onFilter  搜索的字或选中的标签变化时调用，用 hit(论文) 判断要不要显示
+     * onPlace   给了就只列文件夹：换了文件夹、论文或筛选有变化时调用，见 place、inPlace、hit
+     * place     一开始选中的文件夹：'*' 全部，'recent' 浏览记录，'' 未分类，其余是文件夹编号
      */
-    constructor({ top = 0, open = true, width = PT.LIBRARY_WIDTH, url = '', onLayout, onPick, onFilter }) {
-      Object.assign(this, { url, width, onLayout, onPick, onFilter, view: 'library', papers: [], recent: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, revealed: null, shown: null, peek: new Set(), filter: '', picks: [], editing: null });
+    constructor({ top = 0, open = true, width = PT.LIBRARY_WIDTH, url = '', onLayout, onPlace, place = '*' }) {
+      Object.assign(this, { url, width, onLayout, onPlace, place, view: 'library', papers: [], recent: [], folders: [], labels: [], kinds: {}, bytes: 0, current: null, revealed: null, shown: null, peek: new Set(), filter: '', picks: [], editing: null });
       this.wanted = open;
       this.roomy = true;
       this.forced = false;
@@ -134,10 +170,9 @@
       this.search = Object.assign(el('input'), { type: 'search', placeholder: T`搜索标题、标签或概念`, oninput: () => {
         this.filter = this.search.value.trim().toLowerCase();
         this.#render();
-        this.onFilter?.();
       } });
       this.search.setAttribute('aria-label', T`搜索标题、标签或概念`);
-      this.funnel = Object.assign(el('button', '', PT.icon('filter')), { type: 'button', title: T`按标签筛选`, onclick: () => this.#openFilter() });
+      this.funnel = Object.assign(el('button', '', PT.icon('filter')), { type: 'button', title: T`按标签筛选`, onclick: () => this.openFilter(this.funnel) });
       this.funnel.setAttribute('aria-label', T`按标签筛选`);
       this.funnel.setAttribute('aria-haspopup', 'menu');
       this.finder = el('div', 'find', this.search, this.funnel);
@@ -160,7 +195,7 @@
       this.views.setAttribute('role', 'tablist');
       const hide = tool('hide', T`收起文献库`, () => this.#toggle(false));
       const kb = Object.assign(el('button', '', T`打开知识库`), { onclick: () => PT.api('openKb') });
-      this.shelf = el('nav', 'shelf', el('div', 'head', this.views, tags, this.adder, onPick ? '' : hide), this.finder, this.active, this.tree, el('div', 'foot', this.foot, onPick ? '' : kb), this.#edge());
+      this.shelf = el('nav', 'shelf', el('div', 'head', onPlace ? el('span', 'ptitle', T`文献库`) : this.views, tags, this.adder, onPlace ? '' : hide), ...(onPlace ? [] : [this.finder, this.active]), this.tree, el('div', 'foot', this.foot, onPlace ? '' : kb), this.#edge());
       this.shelf.setAttribute('aria-label', T`文献库`);
       this.tab = Object.assign(el('button', 'tab', T`文献库`), { onclick: () => this.#toggle(true) });
       this.menu = el('div', 'menu');
@@ -177,7 +212,7 @@
         this.#closeMenu();
       };
       document.addEventListener('keydown', this.onKey, true);
-      this.outside = (e) => e.target !== this.host && this.#closeMenu();
+      this.outside = (e) => e.target !== this.host && !e.composedPath().includes(this.opener) && this.#closeMenu();
       document.addEventListener('mousedown', this.outside);
       // 在别的标签页里译过、加入过的，切回来时要是最新的
       this.onBack = () => !document.hidden && this.refresh();
@@ -191,7 +226,7 @@
     // ---------- 宽度 ----------
 
     #setWidth(width) {
-      this.width = Math.round(Math.max(220, Math.min(560, innerWidth * 0.6, width)));
+      this.width = Math.round(Math.max(this.onPlace ? 180 : 220, Math.min(this.onPlace ? 420 : 560, innerWidth * 0.6, width)));
       this.root.style.setProperty('--width', `${this.width}px`);
       // 页面据此让出位置，见 html.css、viewer.css、kb.css
       document.documentElement.style.setProperty('--pt-library', `${this.width}px`);
@@ -200,10 +235,10 @@
 
     #edge() {
       const edge = this.edge = Object.assign(el('div', 'edge'), { tabIndex: 0, title: T`拖动调整宽度，双击恢复默认` });
-      for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': T`文献库宽度`, 'aria-valuemin': 220, 'aria-valuemax': 560, 'aria-valuenow': this.width })) edge.setAttribute(k, v);
+      for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': T`文献库宽度`, 'aria-valuemin': this.onPlace ? 180 : 220, 'aria-valuemax': this.onPlace ? 420 : 560, 'aria-valuenow': this.width })) edge.setAttribute(k, v);
       const done = () => {
         this.onLayout?.();
-        PT.api('setLibraryWidth', { width: this.width });
+        PT.api(this.onPlace ? 'setKbWidth' : 'setLibraryWidth', { width: this.width });
       };
       edge.onpointerdown = (e) => {
         if (e.button) return;
@@ -219,7 +254,7 @@
         };
       };
       edge.ondblclick = () => {
-        this.#setWidth(PT.LIBRARY_WIDTH);
+        this.#setWidth(this.onPlace ? 230 : PT.LIBRARY_WIDTH);
         done();
       };
       edge.onkeydown = (e) => {
@@ -273,6 +308,12 @@
     async refresh(current = this.current) {
       this.current = current;
       const got = await PT.api('library').catch(() => null);
+      // 正在改文件夹名、正在拖动时先不重画，免得打断；弄完再画
+      if (got && (this.dragging || (this.editing && this.tree.querySelector('.folder input')))) {
+        this.later = true;
+        Object.assign(this, got);
+        return;
+      }
       if (got) Object.assign(this, got); // papers、recent、folders（按上下级排好）、labels、kinds、bytes（全部缓存占用）
       const now = this.papers.find((p) => p.id === current);
       const found = now && this.revealed !== current;
@@ -283,7 +324,7 @@
         for (let f = this.folders.find((x) => x.id === now.folder); f; f = this.folders.find((x) => x.id === f.parent)) this.peek.add(f.id);
       }
       // 新打开的论文还没进文献库：侧栏直接停在浏览记录，“添加到文献库”就在它下面
-      if (!this.onPick && !now && this.shown !== current && this.recent.some((p) => p.id === current)) {
+      if (!this.onPlace && !now && this.shown !== current && this.recent.some((p) => p.id === current)) {
         this.shown = current;
         this.view = 'recent';
       }
@@ -312,7 +353,7 @@
     hit(p) {
       if (!PT.passes(p, this.picks, this.labels)) return false;
       if (!this.filter) return true;
-      if (`${p.title} ${p.name || ''} ${(p.tags || []).join(' ')} ${p.id}`.toLowerCase().includes(this.filter)) return true;
+      if (`${p.title} ${p.name || ''} ${(p.tags || []).join(' ')} ${(p.authors || []).join(' ')} ${p.id}`.toLowerCase().includes(this.filter)) return true;
       return PT.searchLabel(this.filter, Object.values(PT.labelsOf(p, this)).flat().flatMap(({ def, item }) => [...PT.labelNames(def, item), def.full || '']));
     }
 
@@ -320,13 +361,78 @@
     toggleLabel(id) {
       this.picks = this.picks.includes(id) ? this.picks.filter((x) => x !== id) : [...this.picks, id];
       this.#render();
-      this.onFilter?.();
     }
 
     #clearPicks() {
       this.picks = [];
       this.#render();
-      this.onFilter?.();
+    }
+
+    // ---------- 给知识库页面用的 ----------
+
+    /** 搜索的字 */
+    find(text) {
+      this.filter = text.trim().toLowerCase();
+      this.#render();
+    }
+
+    go(place) {
+      this.place = place;
+      this.view = place === 'recent' ? 'recent' : 'library';
+      this.#render();
+    }
+
+    /** 选中的文件夹里的论文，连同子文件夹 */
+    get inPlace() {
+      if (this.view === 'recent' || this.place === '*') return this.listed;
+      return this.papers.filter((p) => (this.place ? this.#under(p.folder, this.place) : !this.#placeOf(p)));
+    }
+
+    /** 这篇在哪个文件夹：{ id, name, path } */
+    folderOf(p) {
+      return this.folders.find((f) => f.id === p.folder) || { id: '', name: T`未分类`, path: T`未分类` };
+    }
+
+    clearFilter() {
+      this.filter = '';
+      this.#clearPicks();
+    }
+
+    /** 打开这几篇论文的菜单。at 是按钮，或者鼠标的位置 { left, bottom } */
+    menuFor(list, at) {
+      if (at instanceof Element && this.opener === at) return this.#closeMenu();
+      const recent = this.view === 'recent';
+      this.#popup(at, () => (list.length > 1 ? [
+        [T`复制 BibTeX`, () => this.#bibtex(list)],
+        ...(recent ? [[T`从浏览记录移除`, () => this.#forget(list.filter((p) => !p.kept), list.map((p) => p.id))]] : [[T`移到文件夹`, () => this.#move(list)], [T`删除`, () => this.#remove(list), 'danger']]),
+      ] : recent ? this.#visitedMenu(list[0]) : this.#paperMenu(list[0])));
+    }
+
+    /** 清单里的行可以拖到左边的文件夹上 */
+    dragPapers(row, ids, text) {
+      this.#draggable(row, () => ({ papers: ids() }), text);
+    }
+
+    keep(p) {
+      return this.#keep(p);
+    }
+
+    move(list) {
+      return this.#move(list);
+    }
+
+    removePapers(list) {
+      return this.#remove(list);
+    }
+
+    say(...args) {
+      this.#say(...args);
+    }
+
+    /** “未分类”里的“按现有文件夹分配” */
+    tidyBox() {
+      const loose = this.papers.filter((p) => !this.#placeOf(p));
+      return this.folders.length && (loose.length || this.tidied) ? this.#tidy(loose) : '';
     }
 
     /** 点了 Code、Dataset 右边的箭头：正在看的就地跳过去，别的论文先打开再跳 */
@@ -359,31 +465,18 @@
       }, time);
     }
 
-    #openFilter() {
-      if (this.opener === this.funnel) return this.#closeMenu();
+    openFilter(button) {
+      if (this.opener === button) return this.#closeMenu();
       this.#closeMenu();
-      this.opener = this.funnel;
-      this.funnel.setAttribute('aria-expanded', 'true');
-      const fill = () => {
-        const top = this.menu.querySelector('.fbody')?.scrollTop || 0;
-        this.menu.replaceChildren(...PT.labelPicker(this, {
-          toggle: (id) => {
-            this.toggleLabel(id);
-            fill();
-          },
-          clear: () => {
-            this.#clearPicks();
-            fill();
-          },
-          close: () => this.#closeMenu(),
-        }));
-        this.menu.querySelector('.fbody').scrollTop = top;
-      };
-      fill();
-      const r = this.finder.getBoundingClientRect();
+      this.opener = button;
+      button.setAttribute('aria-expanded', 'true');
+      this.menu.replaceChildren(...PT.labelPicker(this, { toggle: (id) => this.toggleLabel(id), clear: () => this.#clearPicks(), close: () => this.#closeMenu() }));
+      // 从点的那个按钮往右下展开，不挡住左边筛出来的论文；放不下时往里收
+      const r = button.getBoundingClientRect();
       this.menu.className = 'menu wide';
       this.menu.hidden = false;
-      Object.assign(this.menu.style, { left: `${r.left}px`, top: `${r.bottom + 6}px` });
+      const top = r.bottom + 6;
+      Object.assign(this.menu.style, { left: `${Math.max(8, Math.min(r.left, innerWidth - this.menu.offsetWidth - 8))}px`, top: `${top}px`, maxHeight: `${Math.min(520, innerHeight - top - 12)}px` });
     }
 
     #render() {
@@ -407,6 +500,7 @@
         return b;
       }), ...(this.picks.length > 1 ? [Object.assign(el('button', 'clear', T`全部清除`), { type: 'button', onclick: () => this.#clearPicks() })] : []));
       this.foot.parentNode.classList.toggle('said', Boolean(this.said));
+      if (this.onPlace) return this.#places();
       if (!this.said) this.foot.textContent = recent ? T`${listed.length} 篇` : this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
       if (recent) {
         const wipe = Object.assign(el('button', '', T`清空`), { type: 'button', title: T`文献库里的论文不受影响`, onclick: () => this.#forget(listed.filter((p) => !p.kept), listed.map((p) => p.id)) });
@@ -443,6 +537,30 @@
         input.scrollIntoView({ block: 'nearest' });
         input.select();
       }
+    }
+
+    /** 只列文件夹：全部、浏览记录、未分类，下面是自己建的 */
+    #places() {
+      if (!this.said) this.foot.textContent = this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
+      if (this.place && !['*', 'recent'].includes(this.place) && this.folders.length && !this.folders.some((f) => f.id === this.place)) return this.go('*'); // 选中的文件夹被删了
+      const total = (id) => this.papers.filter((p) => this.#placeOf(p) === id).length + this.#children(id).reduce((n, f) => n + total(f.id), 0);
+      const branch = (parent) => this.#children(parent).flatMap((f) => [this.#folder(f, total(f.id), !f.folded || this.peek.has(f.id)), ...(!f.folded || this.peek.has(f.id) ? branch(f.id) : [])]);
+      const top = this.tree.scrollTop;
+      this.tree.replaceChildren(el('div', 'gap'), this.#fixed('*', T`全部论文`, 'files', this.papers.length), this.#fixed('recent', T`浏览记录`, 'clock', this.recent.filter((p) => p.until > Date.now()).length),
+        this.#folder({ id: '', name: T`未分类`, depth: 0 }, this.papers.filter((p) => !this.#placeOf(p)).length, true), el('div', 'gap'), ...branch(''));
+      this.tree.scrollTop = top;
+      const input = this.tree.querySelector('.folder input');
+      input?.scrollIntoView({ block: 'nearest' });
+      input?.select();
+      this.onPlace();
+    }
+
+    /** “全部论文”“浏览记录”：不能改名、不能往里拖 */
+    #fixed(id, text, icon, count) {
+      const name = Object.assign(el('button', 'name', PT.icon(icon, 15), el('span', 'label', text)), { type: 'button', onclick: () => this.go(id) });
+      if (this.place === id) name.setAttribute('aria-current', 'true');
+      const blank = Object.assign(el('button', 'fold', caret()), { type: 'button', hidden: true });
+      return el('div', `row folder place${this.place === id ? ' on' : ''}`, blank, name, el('span', 'count', String(count)));
     }
 
     #children(parent) {
@@ -489,7 +607,7 @@
     }
 
     #folder(f, count, open) {
-      const row = el('div', 'row folder');
+      const row = el('div', `row folder${this.onPlace ? ` place${this.place === f.id ? ' on' : ''}` : ''}`);
       row.style.setProperty('--depth', f.depth);
       if (this.editing === f.id && f.id) {
         const input = Object.assign(el('input'), { value: f.name });
@@ -514,16 +632,27 @@
         row.append(input);
         return row;
       }
-      const name = el('button', 'name', caret(), el('span', 'label', f.name), el('span', 'count', String(count)));
-      name.setAttribute('aria-expanded', open);
-      name.onclick = () => {
+      const fold = () => {
         if (f.id) f.folded = open;
         else this.looseFolded = open;
         this.peek.delete(f.id);
         this.#render();
         PT.api('foldFolder', { id: f.id, folded: open });
       };
-      row.append(name);
+      if (this.onPlace) {
+        // 箭头只管展开收起，点名字是选中它
+        const toggle = Object.assign(el('button', 'fold', caret()), { type: 'button', hidden: !f.id || !this.#children(f.id).length, onclick: fold });
+        toggle.setAttribute('aria-expanded', open);
+        toggle.setAttribute('aria-label', T`展开或收起“${f.name}”`);
+        const name = Object.assign(el('button', 'name', PT.icon(f.id ? 'shelf' : 'tray', 15), el('span', 'label', f.name)), { type: 'button', title: f.name, onclick: () => this.go(f.id) });
+        if (this.place === f.id) name.setAttribute('aria-current', 'true');
+        row.append(toggle, name);
+      } else {
+        const name = el('button', 'name', caret(), el('span', 'label', f.name), el('span', 'count', String(count)));
+        name.setAttribute('aria-expanded', open);
+        name.onclick = fold;
+        row.append(name);
+      }
       if (f.id) {
         row.append(this.#dots(T`文件夹“${f.name}”`, () => [
           [T`新建子文件夹`, () => this.#newFolder(f.id)],
@@ -535,17 +664,19 @@
           [T`删除文件夹`, () => this.#removeFolder(f), 'danger'],
         ]));
       } else row.append(this.#dots(T`未分类`, () => [[T`清空所有内容`, () => this.#clearLoose(), 'danger']]));
+      if (this.onPlace) row.append(el('span', 'count', String(count)));
       row.ondragenter = (e) => this.dragging && e.preventDefault();
       if (f.id) this.#draggable(row, { folder: f.id }, f.name);
       this.#droppable(row, (at) => {
-        const { paper, folder } = this.dragging;
+        const { paper, papers, folder } = this.dragging;
+        if (papers) return ['drop', () => this.#change('setFolder', { ids: papers, folder: f.id })];
         // 论文拖到文件夹名上放进去，排在最前
         if (paper) return ['drop', () => this.#change('movePaper', { id: paper, folder: f.id, before: this.papers.find((p) => this.#placeOf(p) === f.id)?.id })];
         // 文件夹拖到“未分类”上：移到最外层。拖到另一个文件夹上：靠上、靠下是排在它前后，中间是放进它里面
         if (!f.id) return ['above', () => this.#change('moveFolder', { id: folder, parent: '', before: null })];
         if (this.#under(f.id, folder)) return null;
         if (at < 0.28) return ['above', () => this.#change('moveFolder', { id: folder, parent: f.parent, before: f.id })];
-        const inside = open && (this.#children(f.id).length || count);
+        const inside = open && (this.#children(f.id).length || (count && !this.onPlace));
         if (at > 0.72 && !inside) {
           const mates = this.#children(f.parent).filter((x) => x.id !== folder);
           return ['below', () => this.#change('moveFolder', { id: folder, parent: f.parent, before: mates[mates.findIndex((x) => x.id === f.id) + 1]?.id || null })];
@@ -564,7 +695,7 @@
     #draggable(row, what, text) {
       row.draggable = true;
       row.ondragstart = (e) => {
-        this.dragging = what;
+        this.dragging = typeof what === 'function' ? what() : what;
         this.#closeMenu();
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', text);
@@ -573,6 +704,8 @@
       row.ondragend = () => {
         this.dragging = null;
         row.classList.remove('moving');
+        if (this.later) this.#render();
+        this.later = false;
       };
     }
 
@@ -606,7 +739,7 @@
       const row = el('div', `row paper${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), this.#dots(title, () => this.#paperMenu(p)));
       // 不能直接返回判断结果：onclick 返回 false 会取消点击，标签上的网址就打不开了
       row.onclick = (e) => {
-        if (!e.target.closest('.chip, .dots')) this.#pick(p);
+        if (!e.target.closest('.chip, .dots')) this.#open(p, PT.latestFormat(p));
       };
       row.style.setProperty('--depth', depth);
       if (p.id === this.current) button.setAttribute('aria-current', 'page');
@@ -627,21 +760,42 @@
       const title = PT.paperName(p);
       const button = Object.assign(el('button', 'name', el('span', 'title', title), Object.values(p.formats).some((f) => f.done) ? '' : el('span', 'todo', T`未翻译`)), { title });
       const minutes = Math.max(1, Math.ceil((p.until - Date.now()) / 60000));
-      const left = el('span', '', minutes > 60 ? T`还剩 ${Math.ceil(minutes / 60)} 小时` : T`还剩 ${minutes} 分钟`);
-      left.title = T`再打开一次会重新算 24 小时`;
+      const left = el('span', '', p.noted ? T`写了笔记，会留着` : minutes > 60 ? T`还剩 ${Math.ceil(minutes / 60)} 小时` : T`还剩 ${minutes} 分钟`);
+      if (!p.noted) left.title = T`再打开一次会重新算 24 小时`;
       const add = p.kept ? el('span', '', T`已在文献库`) : Object.assign(el('button', 'keep', T`添加到文献库`), { type: 'button', onclick: () => this.#keep(p) });
-      const row = el('div', `row paper recent${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), el('div', 'seen', left, add), this.#dots(title, () => [
-        ...this.#openings(p),
-        ...(p.kept ? [] : [[T`添加到文献库`, () => this.#keep(p)]]),
-        [T`标签`, () => this.#labelMenu(p.id)],
-        [T`重新生成标签`, () => this.#relabel(p)],
-        [T`从浏览记录移除`, () => this.#forget(p.kept ? [] : [p], [p.id])],
-      ]));
+      const row = el('div', `row paper recent${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), el('div', 'seen', left, add), this.#dots(title, () => this.#visitedMenu(p)));
       row.onclick = (e) => {
         if (!e.target.closest('.chip, .dots, .keep')) this.#open(p, PT.latestFormat(p));
       };
       if (p.id === this.current) button.setAttribute('aria-current', 'page');
       return row;
+    }
+
+    #visitedMenu(p) {
+      return [
+        ...this.#openings(p),
+        ...(p.kept ? [] : [[T`添加到文献库`, () => this.#keep(p)]]),
+        [T`标签`, () => this.#labelMenu(p.id)],
+        [T`重新生成标签`, () => this.#relabel(p)],
+        [T`复制 BibTeX`, () => this.#bibtex([p])],
+        [T`从浏览记录移除`, () => this.#forget(p.kept ? [] : [p], [p.id])],
+      ];
+    }
+
+    /** 把几篇的引用格式放进剪贴板 */
+    async #bibtex(list) {
+      this.#closeMenu();
+      this.#say(T`正在取引用格式`, null, 60000);
+      try {
+        await PT.copy(await PT.api('bibtex', { ids: list.map((p) => p.id) }));
+        this.#say(list.length > 1 ? T`已复制 ${list.length} 篇的 BibTeX` : T`已复制 BibTeX`);
+      } catch (e) {
+        this.#say(T`没有复制成功：${e.message}`, null, 6000);
+      }
+    }
+
+    copyBibtex(list) {
+      return this.#bibtex(list);
     }
 
     /** 从浏览记录添加到文献库：先选文件夹 */
@@ -653,13 +807,21 @@
       this.#say(T`已添加到“${to.path}”`);
     }
 
-    async #move(p) {
+    async #move(list) {
       this.#closeMenu();
-      const from = this.#placeOf(p);
-      const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: PT.paperName(p), folders: this.folders, current: from });
-      if (!to || to.id === from) return;
-      await this.#change('setFolder', { ids: [p.id], folder: to.id });
+      const from = this.#placeOf(list[0]);
+      const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: list.length > 1 ? T`${list.length} 篇论文` : PT.paperName(list[0]), folders: this.folders, current: from });
+      if (!to || (list.length === 1 && to.id === from)) return;
+      await this.#change('setFolder', { ids: list.map((p) => p.id), folder: to.id });
       this.#say(T`已移到“${to.path}”`);
+    }
+
+    async #remove(list) {
+      this.#closeMenu();
+      const ids = list.map((p) => p.id);
+      if (!await PT.confirmDelete(ids.length, ids.length === 1 ? PT.paperName(list[0]) : '')) return;
+      await this.#change('removePapers', { ids });
+      this.#say(ids.length > 1 ? T`${ids.length} 篇已移到回收站，在设置里能找到` : T`已移到回收站，在设置里能找到`, [T`撤销`, () => this.#change('restorePapers', { ids })], 12000);
     }
 
     /** 删文件夹：默认里面的移到上一级；勾上以后连里面的子文件夹和论文一起删 */
@@ -692,8 +854,10 @@
     /** 从浏览记录里去掉。lost 是其中没进文献库的，译文会跟着删，先问一声 */
     async #forget(lost, ids) {
       this.#closeMenu();
-      const n = lost.filter((p) => Object.values(p.formats).some((f) => f.done)).length;
-      if (n && !await PT.confirm({ title: ids.length > 1 ? T`清空浏览记录？` : T`从浏览记录移除这篇论文？`, what: ids.length > 1 ? '' : PT.paperName(lost[0]), text: ids.length > 1 ? T`有 ${n} 篇没有添加到文献库，译文会一起删除，再看要重新翻译。` : T`它没有添加到文献库，译文会一起删除，再看要重新翻译。`, ok: ids.length > 1 ? T`清空` : T`移除` })) return;
+      const lose = lost.filter((p) => p.noted || Object.values(p.formats).some((f) => f.done));
+      const n = lose.length;
+      const noted = lose.some((p) => p.noted);
+      if (n && !await PT.confirm({ title: ids.length > 1 ? T`清空浏览记录？` : T`从浏览记录移除这篇论文？`, what: ids.length > 1 ? '' : PT.paperName(lost[0]), text: ids.length > 1 ? (noted ? T`有 ${n} 篇没有添加到文献库，译文和笔记会一起删除。` : T`有 ${n} 篇没有添加到文献库，译文会一起删除，再看要重新翻译。`) : noted ? T`它没有添加到文献库，译文和笔记会一起删除。` : T`它没有添加到文献库，译文会一起删除，再看要重新翻译。`, ok: ids.length > 1 ? T`清空` : T`移除` })) return;
       await this.#change('forgetRecent', { ids });
     }
 
@@ -705,6 +869,7 @@
       const items = this.#openings(p);
       items.push([T`标签`, () => this.#labelMenu(p.id)]);
       items.push([T`重新生成标签`, () => this.#relabel(p)]);
+      items.push([T`复制 BibTeX`, () => this.#bibtex([p])]);
       items.push([T`导出这一篇`, async () => {
         this.#closeMenu();
         try {
@@ -716,13 +881,8 @@
           this.#say(e.message);
         }
       }]);
-      items.push([T`移到文件夹`, () => this.#move(p)]);
-      items.push([T`删除`, async () => {
-        this.#closeMenu();
-        if (!await PT.confirmDelete(1, PT.paperName(p))) return;
-        await this.#change('removePapers', { ids: [p.id] });
-        this.#say(T`已移到回收站，在设置里能找到`, [T`撤销`, () => this.#change('restorePapers', { ids: [p.id] })], 12000);
-      }, 'danger']);
+      items.push([T`移到文件夹`, () => this.#move([p])]);
+      items.push([T`删除`, () => this.#remove([p]), 'danger']);
       return items;
     }
 
@@ -776,15 +936,20 @@
       b.setAttribute('aria-haspopup', 'menu');
       b.onclick = () => {
         if (this.opener === b) return this.#closeMenu();
-        this.#closeMenu();
-        this.opener = b;
-        b.setAttribute('aria-expanded', 'true');
-        const r = b.getBoundingClientRect();
-        this.#fillMenu(items());
-        this.menu.hidden = false;
-        Object.assign(this.menu.style, { left: `${Math.max(8, Math.min(r.left, innerWidth - this.menu.offsetWidth - 8))}px`, top: `${Math.min(r.bottom + 2, innerHeight - this.menu.offsetHeight - 8)}px` });
+        this.#popup(b, items);
       };
       return b;
+    }
+
+    /** 在按钮下面、或者鼠标的位置打开菜单 */
+    #popup(at, items) {
+      this.#closeMenu();
+      this.opener = at instanceof Element ? at : null;
+      this.opener?.setAttribute('aria-expanded', 'true');
+      const r = this.opener ? at.getBoundingClientRect() : at;
+      this.#fillMenu(items());
+      this.menu.hidden = false;
+      Object.assign(this.menu.style, { left: `${Math.max(8, Math.min(r.left, innerWidth - this.menu.offsetWidth - 8))}px`, top: `${Math.min(r.bottom + 2, innerHeight - this.menu.offsetHeight - 8)}px` });
     }
 
     #fillMenu(items) {
@@ -798,14 +963,10 @@
 
     #closeMenu() {
       this.menu.hidden = true;
+      this.menu.style.maxHeight = '';
       this.menu.className = 'menu';
       this.opener?.setAttribute('aria-expanded', 'false');
       this.opener = null;
-    }
-
-    #pick(p) {
-      if (this.onPick) return this.onPick(p);
-      this.#open(p, PT.latestFormat(p));
     }
 
     #open(p, format) {

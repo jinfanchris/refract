@@ -13,9 +13,9 @@ export const DEFAULTS = {
   concurrency: 4,
   range: 'seen',           // 翻译范围：'seen' 看到哪译到哪 | 'all' 打开就译整篇
   pdfFont: 'serif',
-  explain: 'on',           // 划词解释：'on' | 'off'
   library: 'open',         // 左侧文献库：'open' | 'closed'
   libraryWidth: 260,
+  kbWidth: 230,            // 知识库页面左栏的宽度
   openalexKey: '',         // 可选，用户自己的 OpenAlex 密钥，只发给 api.openalex.org
   looseFolded: false,      // “未分类”折起来没有；别的文件夹记在 folders 里
   lastFolder: '',          // 上次添加论文时选的文件夹

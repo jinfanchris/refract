@@ -6,7 +6,7 @@ Refract has no server of its own and collects no analytics.
 
 **What is sent, and where**
 
-- When you click the icon to translate a paper, its text is sent to the model service you chose. Explaining a selection or introducing a citation sends the selected text, the surrounding paragraphs, and the paper's title and abstract to the same service.
+- When you click the icon to translate a paper, its text is sent to the model service you chose. Introducing a citation sends the cited paper's title and abstract, the paragraph that cites it, and the title of the paper you're reading to the same service.
 - To look up authors, citations and venues, paper titles, identifiers, reference entries or author names are sent to OpenAlex, Semantic Scholar, Crossref, arXiv, Wikidata and ORCID.
 - API keys are sent only to the service they belong to.
 
@@ -29,7 +29,7 @@ Refract 没有自己的服务器，不收集统计数据。
 
 **发出去什么，发给谁**
 
-- 你点图标翻译时，论文正文会发给你选择的模型服务。划词解释和引用介绍会把选中的文字、前后段落、论文标题和摘要发给同一个服务。
+- 你点图标翻译时，论文正文会发给你选择的模型服务。点引用看介绍时，会把被引论文的标题和摘要、引用所在的那段话，以及正在读的论文标题发给同一个服务。
 - 查询作者、引用和发表信息时，会把论文标题、编号、参考文献条目或作者姓名发给 OpenAlex、Semantic Scholar、Crossref、arXiv、Wikidata 和 ORCID。
 - API key 只发给它所属的服务。
 

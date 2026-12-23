@@ -12,6 +12,21 @@
     return n;
   };
 
+  /** 放进剪贴板。http 网页里没有 navigator.clipboard，用老办法 */
+  PT.copy = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      const box = Object.assign(document.createElement('textarea'), { value: text });
+      box.style.cssText = 'position: fixed; opacity: 0;';
+      document.body.append(box);
+      box.select();
+      const ok = document.execCommand('copy');
+      box.remove();
+      if (!ok) throw e;
+    }
+  };
+
   /** 后台是旧版时在 box 里显示提示和“重新加载”按钮（只能用在插件自己的页面里） */
   PT.warnStale = (config, box) => {
     box.hidden = !config.stale && config.build === globalThis.PT_BUILD;

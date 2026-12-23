@@ -23,6 +23,11 @@
     find: '<circle cx="7" cy="7" r="4.4"/><path d="m10.3 10.3 3.5 3.5"/>',
     shelf: '<path d="M1.8 12.2V4a.9.9 0 0 1 .9-.9h3.1l1.5 1.7h5.9a.9.9 0 0 1 .9.9v6.5a.9.9 0 0 1-.9.9H2.7a.9.9 0 0 1-.9-.9z"/>',
     back: '<path d="M9.5 3.5 5 8l4.5 4.5"/>',
+    files: '<path d="M5 4.2V2h5.2l2.8 2.8v6.4h-2"/><path d="M3 4.8h5.2L11 7.6V14H3z"/>',
+    clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.3 1.6"/>',
+    tray: '<path d="M2 9.2 3.8 3h8.4L14 9.2V13H2z"/><path d="M2 9.2h3.4l1 1.7h3.2l1-1.7H14"/>',
+    note: '<path d="M3 2.4h10v7.2l-3.8 4H3z"/><path d="M13 9.6H9.2v4M5.4 5.4h5.2M5.4 8h2.6"/>',
+    copy: '<path d="M5.6 5.6h7.6v8H5.6z"/><path d="M3 10.4V2.4h7.4"/>',
     hide: '<path d="M8.5 4.5 5 8l3.5 3.5M12 4.5 8.5 8l3.5 3.5"/>',
   };
   PT.icon = (name, size) => icon(PT.ICONS[name], size);

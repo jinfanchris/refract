@@ -17,12 +17,11 @@
     <div class="part pages"><input id="page" inputmode="numeric" aria-label="页码" value="1"><span>/ <span id="total">–</span></span></div>
     <div class="part zoom"><button type="button" id="zoom-out" aria-label="缩小" title="缩小">−</button><button type="button" id="zoom-fit" title="适合宽度"></button><button type="button" id="zoom-in" aria-label="放大" title="放大">+</button></div>
     <div class="part tools">
-      <button type="button" id="explain" class="switch" role="switch" aria-checked="false" title="选中文字后，在右侧结合上下文解释">划词解释<i></i></button>
       <button type="button" id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" hidden><span></span></button>
     </div>
     <div class="part" id="range" hidden></div>
     <div class="part"><div class="seg" id="view" role="group" aria-label="显示"><button type="button" data-view="translated" aria-pressed="true">译文</button><button type="button" data-view="original" aria-pressed="false">原文</button></div></div>
-    <div class="part"><button type="button" id="more" class="icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"></button></div>
+    <div class="part"><button type="button" id="note" class="icon" aria-label="笔记" title="笔记。先选中一段话再点，会把它引进来"></button><button type="button" id="more" class="icon" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"></button></div>
   </header>
   <div class="update" id="update" role="alert" hidden></div>
   <main id="pages" tabindex="-1"></main>

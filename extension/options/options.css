@@ -96,10 +96,6 @@ summary { cursor: pointer; color: var(--dim); margin-bottom: 10px; }
 .or { color: var(--dim); font-size: 13px; }
 a { color: var(--link); }
 @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); padding-top: 24px; } nav { position: static; flex-direction: row; flex-wrap: wrap; margin-bottom: 20px; } nav h1 { width: 100%; margin-bottom: 8px; } }
-.switch { appearance: none; justify-self: start; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--line); cursor: pointer; transition: background .15s; }
-.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .25); transition: transform .15s; }
-.switch:checked { background: var(--accent); }
-.switch:checked::after { transform: translateX(16px); }
 .bin { max-height: 268px; overflow: auto; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); list-style: none; }
 .bin li { display: flex; align-items: center; gap: 14px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .bin li:last-child { border-bottom: 0; }

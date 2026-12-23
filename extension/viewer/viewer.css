@@ -27,16 +27,11 @@ header button.icon:hover, header button[aria-expanded=true] { color: var(--fg); 
 header .seg { display: inline-flex; padding: 2px; background: #1a2342; border-radius: 8px; }
 header .seg button { padding: 3px 11px; color: var(--dim); }
 header .seg button[aria-pressed=true] { color: #fff; background: linear-gradient(180deg, #3d66ff, #2447ff); font-weight: 600; }
-header .switch { display: inline-flex; align-items: center; gap: 6px; }
-.switch i { width: 24px; height: 14px; border-radius: 7px; background: var(--line); position: relative; transition: background .15s; }
-.switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); transition: transform .15s; }
-.switch[aria-checked="true"] i { background: var(--accent); }
-.switch[aria-checked="true"] i::after { transform: translateX(10px); }
 header button:disabled { opacity: .45; cursor: default; }
 #zoom-fit { min-width: 50px; text-align: center; font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (max-width: 1180px) { .zoom { display: none; } }
-@media (max-width: 760px) { .name, .pages, .switch { display: none !important; } .status { flex: 1; } }
+@media (max-width: 760px) { .name, .pages { display: none !important; } .status { flex: 1; } }
 
 /* 给左右两边让出位置，宽度和 ui.js 里的一致 */
 @media (min-width: 900px) { .with-side main { margin-right: 380px; } .with-library main { margin-left: var(--pt-library, 260px); } }

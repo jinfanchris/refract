@@ -1,5 +1,5 @@
 {
   "about": {
-    "message": "读论文的助手：全文翻译保留版面，划词解释，引用和作者点开就看，自动找代码和数据集。可用 Claude、ChatGPT、Antigravity 套餐或 OpenAI 标准接口。"
+    "message": "读论文的助手：全文翻译保留版面，引用和作者点开就看，自动找代码和数据集。可用 Claude、ChatGPT、Antigravity 套餐或 OpenAI 标准接口。"
   }
 }

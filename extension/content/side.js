@@ -1,4 +1,4 @@
-// 右侧边栏（划词解释、被引论文介绍）和引用浮层。网页和 PDF 阅读页共用，放在 Shadow DOM 里。
+// 右侧边栏（被引论文介绍、作者）和引用浮层。网页和 PDF 阅读页共用，放在 Shadow DOM 里。
 (() => {
   const PT = (globalThis.PT ||= {});
 
@@ -54,7 +54,6 @@
     .head { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 18px; border-bottom: 1px solid var(--line); }
     .head b { flex: 1; font-size: 14px; }
     .body { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 16px 18px 28px; overflow-wrap: anywhere; }
-    .quote { margin: 0 0 14px; padding: 9px 12px; background: var(--quote); border-radius: 8px; font-size: 13px; line-height: 1.55; max-height: 116px; overflow: auto; }
     h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.4; font-weight: 650; text-wrap: pretty; }
     h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; color: var(--dim); }
     dl { margin: 0 0 12px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; line-height: 1.55; }
@@ -111,6 +110,10 @@
     .stats b { display: block; font: 600 17px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
     .stats span { font-size: 12px; color: var(--dim); }
     .work { font-size: 13px; line-height: 1.5; }
+    .notes { display: flex; flex-direction: column; min-height: 100%; }
+    .notes textarea { flex: 1; min-height: 320px; padding: 9px 12px; resize: none; font: inherit; font-size: 13.5px; line-height: 1.65; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; }
+    .notes textarea:focus { outline: none; border-color: var(--accent); }
+    .notes p { margin: 9px 2px 0; }
     .note { margin-top: 18px; }
 
     .card { position: fixed; width: 340px; max-width: calc(100vw - 16px); max-height: 320px; overflow: auto; padding: 12px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / .18); font-size: 13px; line-height: 1.5; cursor: default; overflow-wrap: anywhere; }
@@ -121,6 +124,9 @@
     .pick + .pick { margin-top: 2px; }
     .pick span { display: block; }
     @media (prefers-reduced-motion: reduce) { .wait::after { animation: none; content: "..."; } }`;
+
+  /** 选中的文字：PDF 里每一行是分开的，接成一段 */
+  PT.selectedText = () => String(getSelection()).trim().replace(/(\p{L})-\n(?=\p{Ll})/gu, '$1').replace(/([\u2e80-\uffef])\s*\n\s*(?=[\u2e80-\uffef])/g, '$1').replace(/\s+/g, ' ').slice(0, 2000);
 
   PT.Side = class {
     /**
@@ -151,6 +157,8 @@
       document.documentElement.append(this.host);
       this.card.addEventListener('mouseenter', () => clearTimeout(this.hideTimer));
       this.card.addEventListener('mouseleave', () => this.#hideSoon());
+      // 写笔记时，网页自己的快捷键不要抢走按键
+      for (const type of ['keydown', 'keyup', 'keypress']) this.host.addEventListener(type, (e) => e.key !== 'Escape' && e.stopPropagation());
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if (!this.card.hidden) this.#hide();
@@ -193,6 +201,8 @@
     // ---------- 向模型提问 ----------
 
     #stop() {
+      this.saveNotes?.(); // 换到别的内容或者关掉之前，把没存的笔记存下
+      this.saveNotes = null;
       clearTimeout(this.ackTimer);
       this.port?.disconnect();
       this.port = null;
@@ -257,18 +267,6 @@
       return el('p', 'error', message, ' ', again, settings);
     }
 
-    /** { selection, passage, translation, before, after }；anchor 用来保持阅读位置 */
-    explain(request, anchor) {
-      this.#open(T`划词解释`, anchor);
-      this.current = null;
-      const answer = el('div', '', this.#waiting(T`正在结合上下文解释`));
-      answer.setAttribute('aria-live', 'polite');
-      this.body.replaceChildren(el('div', 'quote', request.selection), answer);
-      this.#ask('explain', { ...request, ...this.paper }, (text) => answer.replaceChildren(...paragraphs(text)), (message) => {
-        answer.replaceChildren(this.#failure(message, () => this.explain(request, null)));
-      });
-    }
-
     // ---------- 被引论文介绍 ----------
 
     openPaper(ref, passage, anchor) {
@@ -311,6 +309,11 @@
         })));
         run();
       };
+      // 文献库里已经有的，不用等论文库查完，先把“已在文献库”显示出来
+      const known = { title: ref.title, doi: ref.doi || '', arxiv: ref.arxiv || '', url: ref.url || '' };
+      PT.api('refState', { paper: known }).then((s) => {
+        if (this.current === token && s?.saved && save.querySelector('.add:disabled')) this.#save(save, s, known, '');
+      }, () => {});
       // 先查到摘要再写介绍，介绍才有依据
       load(ref, this.paper.paper).then(write);
     }
@@ -416,6 +419,45 @@
       return box;
     }
 
+    /** 正在读的这篇的笔记，和知识库里的是同一份。quote 是选中的一段话，会引在后面 */
+    async openNotes(quote = '') {
+      const id = this.paper.paper;
+      if (this.saveNotes && !quote) return this.close();
+      if (!this.saveNotes) {
+        this.#open(T`笔记`, null);
+        this.#stop();
+        const token = (this.current = {});
+        this.body.replaceChildren(el('p', 'dim', id ? this.#waiting(T`正在打开笔记`) : T`论文还没有打开完，稍等一下再点。`));
+        if (!id) return;
+        const { notes, kept } = await PT.api('getNotes', { id }).catch(() => ({ notes: '', kept: true }));
+        if (this.current !== token) return;
+        let old = notes;
+        let timer;
+        const box = this.noteBox = Object.assign(el('textarea'), { value: notes, placeholder: T`写点笔记，自动保存` });
+        box.setAttribute('aria-label', T`笔记`);
+        this.saveNotes = () => {
+          clearTimeout(timer);
+          if (old === box.value) return;
+          old = box.value;
+          PT.api('setNotes', { id, notes: old }).catch(() => {});
+        };
+        box.oninput = () => {
+          clearTimeout(timer);
+          timer = setTimeout(this.saveNotes, 600);
+        };
+        box.onblur = this.saveNotes;
+        this.body.replaceChildren(el('div', 'notes', box, el('p', 'dim', kept ? T`先在正文里选中一段话，再点工具栏上的笔记，会把它引到这里。` : T`这篇还没有添加到文献库。写了笔记，它就不会在 24 小时后删除。`)));
+      }
+      const box = this.noteBox;
+      if (quote) {
+        box.value = `${box.value.trimEnd()}${box.value.trim() ? '\n\n' : ''}> ${quote}\n\n`;
+        this.saveNotes();
+      }
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+      box.scrollTop = box.scrollHeight;
+    }
+
     /** ref 是这位作者写的那篇论文，用来认准是哪一位 */
     openAuthor(name, ref, anchor = null) {
       this.#open(T`作者`, anchor);
@@ -474,7 +516,7 @@
         if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const hit = resolve(e.target);
         if (!hit) return;
-        if (!getSelection().isCollapsed) return e.preventDefault(); // 刚刚是在划词，不是点击
+        if (!getSelection().isCollapsed) return e.preventDefault(); // 刚刚是在选文字，不是点击
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(this.showTimer);
@@ -544,55 +586,5 @@
         top: `${below ? Math.min(r.bottom + 6, innerHeight - h - 8) : r.top - h - 6}px`,
       });
     }
-  };
-
-  // ---------- 划词 ----------
-
-  const CJK = /[\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/;
-  // 选区里的换行：中文之间直接接上，英文之间补空格
-  PT.joinLines = (s) => s.replace(/\s*\n\s*/g, (m, i, all) => (CJK.test(all[i - 1] || '') && CJK.test(all[i + m.length] || '') ? '' : ' ')).replace(/\s+/g, ' ').trim();
-
-  /**
-   * 松开鼠标时，如果选中了文字就调用 onSelect(selection, event)。
-   * enabled() 为 false 时什么也不做。双击、三击会连续改变选区，所以稍等一下再处理。
-   */
-  PT.watchSelection = ({ root, enabled, onSelect, signal }) => {
-    let timer;
-    let last = '';
-    // 按下的位置恰好在字的正中间时，Chrome 拖动中的选区会一直是空的，这里按起点和当前位置补上
-    let from = null;
-    let to = null;
-    const caret = (e) => document.caretPositionFromPoint(e.clientX, e.clientY);
-    const repair = () => {
-      if (!from || !to || Math.hypot(to.x - from.x, to.y - from.y) < 6 || !getSelection().isCollapsed) return;
-      const [a, b] = [from.at, to.at];
-      if (a && b && (a.offsetNode !== b.offsetNode || a.offset !== b.offset)) getSelection().setBaseAndExtent(a.offsetNode, a.offset, b.offsetNode, b.offset);
-    };
-    root.addEventListener('mousedown', (e) => {
-      clearTimeout(timer);
-      to = null;
-      from = e.button || !enabled() || e.detail > 1 ? null : { x: e.clientX, y: e.clientY, at: caret(e) };
-    }, { signal });
-    root.addEventListener('mousemove', (e) => {
-      if (!from || !(e.buttons & 1)) return;
-      to = { x: e.clientX, y: e.clientY, at: caret(e) };
-      setTimeout(repair); // 从链接上开始拖时浏览器不会自己开始选
-    }, { signal });
-    document.addEventListener('selectionchange', repair, { signal });
-    root.addEventListener('mouseup', (e) => {
-      clearTimeout(timer);
-      repair();
-      from = null;
-      if (e.button || !enabled() || e.target.closest?.('input, textarea, select, button, [contenteditable="true"], paper-translator-side, paper-translator-library, paper-translator-panel')) return;
-      timer = setTimeout(() => {
-        const sel = getSelection();
-        const text = sel.isCollapsed ? '' : sel.toString().trim();
-        // 单独点一下会让旧选区短暂留着，不要重复解释
-        if (!text) return void (last = '');
-        if (text === last || !/[\p{L}\d]/u.test(text)) return;
-        last = text;
-        onSelect(sel, e);
-      }, 320);
-    }, { signal });
   };
 })();

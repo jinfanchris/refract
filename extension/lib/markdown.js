@@ -22,6 +22,7 @@ export async function paperMarkdown(p, { labels, path }) {
   return [
     `# ${p.title || p.name}`,
     [
+      line('Authors', p.authors?.length && `${p.authors.join(', ')}${p.authorCount > p.authors.length ? ' et al.' : ''}`),
       line('Original', url && `<${url}>`), line('Folder', path || 'Unfiled'), line('Labels', tags.map((x) => (x.url ? `[${x.text}](${x.url})` : x.text)).join(' · ')),
     ].filter(Boolean).join('\n'),
     part('Abstract', abs),

@@ -1,7 +1,7 @@
 // 文献库：给零散的段落缓存加一层“哪篇论文用到了哪些”的索引，方便列出、打开和清理。
 //
 // chrome.storage.local 里的记录：
-//   library   { [id]: { id, title, name, added, at, size, rank, folder, tags, gist, labels, labelOff, scan, formats: { pdf|html|page: { url, total, done } } } }
+//   library   { [id]: { id, title, authors, authorCount, name, added, at, size, rank, folder, tags, gist, labels, labelOff, scan, formats: { pdf|html|page: { url, total, done } } } }
 //             page 是论文主页：从引用里加进来、又没有公开 PDF 的论文先记着它
 //             era 是最近一次整体导入的时间，和别的电脑同步时据此决定谁覆盖谁
 //             rank 是排列顺序，小的在前；打开论文不会改变它。mod 是内容上次改动的时间，备份据此判断要不要更新
@@ -13,10 +13,10 @@
 //   folders   [{ id, name, parent, folded }]，parent 是上一级的 id，没有就是最外层；论文的 folder 空着就是未分类
 //   labels    [{ id, name, color, side, gone }]，自动标签的 id 形如 ccf:a、core:a*、venue:sigcomm、dataset、github，
 //             用户自己建的是 u:…；side 是 left 或 right；gone 是用户删掉的自动标签
-//   g:<id>    { abs, refs: [参考文献标题…], notes }，知识库页面算论文之间的关系用
+//   g:<id>    { abs, refs: [参考文献标题…], info: { 标题: '年份|作者' }, notes }，知识库页面算论文之间的关系用
 //   trash     回收站 { [id]: 和 library 里一样的记录，多一个 gone: 删除时间 }，它的 k:、g:、c: 都还留着
 //   recent    浏览记录 { [id]: { …和 library 里一样的记录, seen: 最后一次打开的时间 } }，只留 24 小时，不进备份。
-//             已经在文献库里的只记 { id, seen }。没进文献库的，译文、摘要、解释也照常放在 c:、k:、g: 里，过期时一起删
+//             写过笔记的（noted）不会过期。已经在文献库里的只记 { id, seen }。没进文献库的，译文、摘要、解释也照常放在 c:、k:、g: 里，过期时一起删
 //   k:<id>    { t: { "pdf|claude|sonnet|简体中文": [译文的键…] }, o: { 同上: [每个键是文中第几段] }, x: [引用信息、解释的键…] }
 //   c:<哈希>  一段译文，或一次解释
 //   r:<哈希>  一篇被引论文：{ info, at, retry, about: { 语言: 介绍 } }
@@ -89,7 +89,7 @@ export async function openPaper(paper, texts, { scope, lang, fresh, peek }) {
   const id = resolve(all, paper);
   const known = await readKeys(id);
   // 从引用里加进来、或者只在浏览记录里，还没译过的：等用户点“译文”。别的论文里碰巧有相同的段落，也不算译过
-  if (peek && all[id] && !Object.keys(known.t).length) return { id, hits: texts.map(() => null), used: [] };
+  if (peek && !Object.keys(known.t).length) return { id, hits: texts.map(() => null), used: [] };
   const used = Object.keys(known.t).map((g) => g.slice(g.indexOf('|') + 1)).filter((s) => s.endsWith(`|${lang}`));
   // 加索引之前存下的译文不知道是哪个模型译的，几个 Claude 模型都找一遍
   const older = all[id] ? [] : CLAUDE.map((m) => `claude|${m}|${lang}`);
@@ -201,24 +201,34 @@ export const readSources = async (ids) => {
 };
 
 /** 摘要和参考文献标题，只存一次；网页版只有被引到的文献，PDF 版更全，留多的那份 */
-export const saveSource = (id, { abs = '', refs = [] }) => serial(async () => {
+export const saveSource = (id, { abs = '', refs = [], info = null }) => serial(async () => {
   const { p, save } = await home(id);
   if (!p) return;
   const old = (await readSources([id]))[id];
   const list = [...new Set(refs.filter((t) => titleKey(t).length >= 12).map((t) => t.slice(0, 140)))].slice(0, 200);
   const next = { ...old, abs: old.abs || abs.slice(0, 900), refs: (old.refs?.length || 0) >= list.length ? old.refs || [] : list };
-  if (next.abs === old.abs && next.refs === old.refs) return;
+  if (info && (!old.info || next.refs !== old.refs)) next.info = Object.fromEntries(next.refs.flatMap((t) => (info[t] ? [[t, String(info[t]).slice(0, 60)]] : [])));
+  if (next.abs === old.abs && next.refs === old.refs && next.info === old.info) return;
   p.size += bytes(next) - bytes(old);
   p.mod = Date.now();
   await store.set({ ...save, [`g:${id}`]: next });
 });
 
 export const setNotes = (id, notes) => serial(async () => {
-  const library = await readLibrary();
-  if (!library[id]) return;
+  const { p, save } = await home(id);
+  if (!p) return;
   const old = (await readSources([id]))[id];
-  library[id].mod = Date.now();
-  await store.set({ library, [`g:${id}`]: { ...old, notes: notes.slice(0, 20000) } });
+  p.mod = Date.now();
+  if (save.recent) p.noted = Boolean(notes.trim()); // 没进文献库、但写了笔记：不让它过期
+  await store.set({ ...save, [`g:${id}`]: { ...old, notes: notes.slice(0, 20000) } });
+});
+
+/** 记下作者：前几位和总人数 */
+export const setAuthors = (id, names) => serial(async () => {
+  const { p, save } = await home(id);
+  if (!p || !names.length || (p.authorCount === names.length && p.authors?.[0] === names[0])) return;
+  Object.assign(p, { authors: names.slice(0, 6), authorCount: names.length, mod: Date.now() });
+  await store.set(save);
 });
 
 /** 删文件夹，里面的子文件夹也删，论文放进回收站。返回放进回收站的 id */
@@ -434,7 +444,7 @@ export const addAuto = (paper, found, kinds, scan, again = false) => changeLabel
 const KEEP = 24 * 3600 * 1000;
 
 /** 去掉过了 24 小时的记录（或 drop 选中的）。没进文献库的，存下的摘要和解释一起删 */
-async function sweep(library, recent, drop = (r) => Date.now() - r.seen >= KEEP) {
+async function sweep(library, recent, drop = (r) => !r.noted && Date.now() - r.seen >= KEEP) {
   const gone = Object.values(recent).filter(drop).map((r) => r.id);
   if (!gone.length) return;
   gone.forEach((id) => delete recent[id]);
@@ -470,8 +480,8 @@ export const visit = (paper, total) => serial(async () => {
 /** 最近 24 小时看过的，新的在前。kept 表示已经在文献库里 */
 export async function listRecent() {
   const [library, recent] = [await readLibrary(), await readRecent()];
-  return Object.values(recent).filter((r) => (library[r.id] || r.formats) && Date.now() - r.seen < KEEP)
-    .map((r) => ({ ...(library[r.id] || r), seen: r.seen, kept: Boolean(library[r.id]), until: r.seen + KEEP })).sort((a, b) => b.seen - a.seen);
+  return Object.values(recent).filter((r) => (library[r.id] || r.formats) && (r.noted || Date.now() - r.seen < KEEP))
+    .map((r) => ({ ...(library[r.id] || r), seen: r.seen, kept: Boolean(library[r.id]), until: r.noted ? 8e15 : r.seen + KEEP })).sort((a, b) => b.seen - a.seen);
 }
 
 /** 让一篇论文进文献库（library 还没存）：在回收站里的拿回来，只在浏览记录里的连标签一起搬过来 */
@@ -480,7 +490,7 @@ async function admit(library, id) {
   await takeBack(library, id);
   const recent = await readRecent();
   if (!recent[id]?.formats) return;
-  const { seen, ...p } = recent[id];
+  const { seen, noted, ...p } = recent[id];
   library[id] ||= { ...p, added: Date.now(), mod: Date.now() };
   recent[id] = { id, seen };
   await store.set({ library, recent });
@@ -523,12 +533,12 @@ export const replaceLibrary = (bundles, layout, extra = {}) => serial(async () =
   const library = {};
   const writes = {};
   for (const b of bundles) {
-    const { title, name, added, at, tags, gist, labels: own, labelOff, scan, formats } = b.meta;
+    const { title, authors, authorCount, name, added, at, tags, gist, labels: own, labelOff, scan, formats } = b.meta;
     const urls = Object.fromEntries(Object.entries(formats).filter(([k, f]) => ['pdf', 'html', 'page'].includes(k) && /^(https?|file):/i.test(f?.url || '')));
     if (!Object.keys(urls).length) continue;
     const place = layout.place?.[b.id] || {};
     const keys = { t: b.keys.t, ...(b.keys.o ? { o: b.keys.o } : {}), x: b.keys.x || [] };
-    library[b.id] = { ...JSON.parse(JSON.stringify({ title, name, added, at, tags, gist, labels: own, labelOff, scan })), id: b.id, formats: urls, folder: exists(folders, place.folder) ? place.folder : '', ...(Number.isFinite(place.rank) ? { rank: place.rank } : {}), mod: now, era: now, size: 0 };
+    library[b.id] = { ...JSON.parse(JSON.stringify({ title, authors, authorCount, name, added, at, tags, gist, labels: own, labelOff, scan })), id: b.id, formats: urls, folder: exists(folders, place.folder) ? place.folder : '', ...(Number.isFinite(place.rank) ? { rank: place.rank } : {}), mod: now, era: now, size: 0 };
     writes[`k:${b.id}`] = keys;
     writes[`g:${b.id}`] = b.source || {};
   }

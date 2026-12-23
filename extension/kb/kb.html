@@ -13,31 +13,27 @@
     <b><img src="../icons/icon.svg" alt="" width="20" height="20">知识库</b>
     <button type="button" id="back" hidden></button>
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" data-view="graph">图谱</button>
-      <button type="button" role="tab" data-view="concepts">概念索引</button>
-      <button type="button" role="tab" data-view="table">清单</button>
+      <button type="button" role="tab" data-view="papers">论文</button>
+      <button type="button" role="tab" data-view="lineage">引用脉络</button>
+      <button type="button" role="tab" data-view="missing">值得补充</button>
     </div>
-    <span class="status" id="status" role="status"></span>
+    <span class="space"></span>
     <button type="button" id="backup"></button>
-    <button type="button" id="sort" title="用一次模型，给每篇提取几个概念和一句话概括，图谱和概念索引会用到" hidden></button>
     <button type="button" id="settings">设置</button>
   </header>
   <div class="update" id="update" role="alert" hidden></div>
   <main>
     <div class="from" id="from" hidden><span id="from-text"></span><button type="button" id="from-go">还是要翻译它</button><button type="button" id="from-close" aria-label="关闭">✕</button></div>
-    <section id="graph" role="tabpanel">
-      <div class="legend">
-        <span class="key"><i class="dot paper"></i>论文</span>
-        <span class="key"><i class="arrow"></i>引用</span>
-        <label class="key"><input type="checkbox" id="with-concepts" checked><i class="dot concept"></i>概念</label>
-        <label class="key"><input type="checkbox" id="with-refs" checked><i class="dot ref"></i>共同引用最多的文献</label>
-        <span class="note" id="graph-note"></span>
-      </div>
-      <div class="canvas" id="canvas"></div>
-      <div class="zoom"><button type="button" id="zoom-out" aria-label="缩小">−</button><button type="button" id="zoom-fit">适合窗口</button><button type="button" id="zoom-in" aria-label="放大">+</button></div>
-    </section>
-    <section id="concepts" role="tabpanel" hidden></section>
-    <section id="table" role="tabpanel" hidden></section>
+    <div class="bar" id="bar">
+      <div class="where"><h1 id="where"></h1><span id="count" role="status"></span><span id="tidy"></span></div>
+      <input type="search" id="find" placeholder="搜索标题、作者、标签或概念" aria-label="搜索标题、作者、标签或概念">
+      <button type="button" id="funnel" title="按标签筛选" aria-label="按标签筛选" aria-haspopup="menu"></button>
+    </div>
+    <div class="bar" id="bulk" hidden></div>
+    <div class="picks" id="picks" hidden></div>
+    <section id="papers" role="tabpanel"></section>
+    <section id="lineage" role="tabpanel" hidden></section>
+    <section id="missing" role="tabpanel" hidden></section>
   </main>
   <aside id="detail" aria-label="详情" hidden></aside>
   <script src="../lib/words-tw.js"></script>

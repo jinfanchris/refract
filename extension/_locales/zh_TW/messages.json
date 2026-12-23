@@ -1,5 +1,5 @@
 {
   "about": {
-    "message": "讀論文的助手：全文翻譯保留版面，劃詞解釋，引用和作者點開就看，自動找程式碼和資料集。可用 Claude、ChatGPT、Antigravity 方案或 OpenAI 標準 API。"
+    "message": "讀論文的助手：全文翻譯保留版面，引用和作者點開就看，自動找程式碼和資料集。可用 Claude、ChatGPT、Antigravity 方案或 OpenAI 標準 API。"
   }
 }

@@ -146,7 +146,6 @@ async function open() {
   $('total').textContent = doc.numPages;
   config = await PT.api('config');
   PT.warnStale(config, $('update'));
-  showExplain();
   library = new PT.Library({ top: PT.BAR_HEIGHT, open: config.library, width: config.libraryWidth, url: source, onLayout: () => layout() });
   layout();
   await buildPages();
@@ -394,7 +393,6 @@ function textNodes(root) {
 // 首页的作者名 → [{ x0, y0, x1, y1, name }]
 let findNames = null;
 let people = []; // 论文库给的作者名单
-let self = null; // 正在读的这一篇
 let front = 0; // 正文从第几页开始；USENIX 的第一页是封面，作者在封面和下一页都有
 const textNames = (p) => (p.index <= front && findNames ? textHits(p, findNames) : []);
 const textCites = (p) => (refs.length ? textHits(p, findCites) : []);
@@ -577,7 +575,6 @@ function atomNode(atom, fs, color) {
     g.drawImage(canvas, atom.x0 * unit, (atom.y - atom.up) * unit, w * unit, h * unit, 0, 0, node.width, node.height);
   }).catch(() => {});
   node.style.background = color;
-  node.dataset.text = atom.text;
   const ids = atomCites(atom);
   if (!ids.length) return node;
   const a = citeLink(ids);
@@ -595,7 +592,7 @@ function paintPart(p, { seg, part, layout }) {
   const bg = cssColor(colors.bg);
   const family = PT.FONTS[config.pdfFont] || PT.FONTS.serif;
   const px = (n) => `${n * scale}px`;
-  // 行与行之间的空隙也要挡住，不然划词会划到下面的原文
+  // 行与行之间的空隙也要挡住，不然选文字会选到下面的原文
   const shield = document.createElement('div');
   shield.className = 'shield';
   Object.assign(shield.style, { left: px(part.x0), top: px(part.top), width: px(part.x1 - part.x0), height: px(part.bottom - part.top) });
@@ -699,21 +696,13 @@ function setFont(font) {
   for (const s of segments) if (s.translation) place(s, s.translation);
 }
 
-// ---------- 边栏：划词解释和论文介绍 ----------
+// ---------- 边栏：论文介绍 ----------
 
 let side = null;
 let segments = [];
 
 const readable = (seg, text) => PT.fillTokens(text || '', (i) => seg.atoms[i]?.text || '').slice(0, 3000);
 const sourceOf = (seg) => (seg ? readable(seg, seg.text) : '');
-
-function contextOf(seg) {
-  const i = segments.indexOf(seg);
-  return {
-    passage: sourceOf(seg), translation: readable(seg, seg.translation),
-    before: sourceOf(segments[i - 1]).slice(-800), after: sourceOf(segments[i + 1]).slice(0, 800),
-  };
-}
 
 // 屏幕坐标 → 页面坐标
 function pagePoint(x, y) {
@@ -732,42 +721,7 @@ function segmentAt(node, rect) {
   return segments.find((s) => s.parts.some((q) => q.page === at.p.index && at.x > q.x0 - 4 && at.x < q.x1 + 4 && q.lines.some((l) => at.y > l.y - l.size * 1.2 && at.y < l.y + l.size * 0.6))) || null;
 }
 
-// 选区 → 文字和它们在屏幕上的位置。公式是截图，用版面分析时记下的文字代替
-function readSelection(range) {
-  const root = range.commonAncestorContainer;
-  const nodes = [];
-  if (root.nodeType === Node.TEXT_NODE) nodes.push(root);
-  else {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-    while (walker.nextNode()) if (range.intersectsNode(walker.currentNode)) nodes.push(walker.currentNode);
-  }
-  const rects = [];
-  let text = '';
-  let row = null;
-  for (const n of nodes) {
-    if (n.tagName === 'BR') text += '\n';
-    const isAtom = n.tagName === 'CANVAS' && n.dataset.text !== undefined;
-    if (n.nodeType !== Node.TEXT_NODE && !isAtom) continue;
-    const holder = n.parentElement.closest('.line, .textLayer');
-    if (!holder) continue;
-    if (row && holder !== row) text += '\n';
-    row = holder;
-    if (isAtom) {
-      text += n.dataset.text;
-      rects.push(n.getBoundingClientRect());
-      continue;
-    }
-    const part = document.createRange();
-    part.setStart(n, n === range.startContainer ? range.startOffset : 0);
-    part.setEnd(n, n === range.endContainer ? range.endOffset : n.length);
-    if (part.collapsed) continue;
-    text += part.toString();
-    rects.push(...[...part.getClientRects()].filter((r) => r.width > 0.5));
-  }
-  return { text: PT.joinLines(text), rects };
-}
-
-// 页面缩放后选区会消失，所以把选中的位置画成标记
+// 在页面上标出一块地方：跳到参考文献、跳到说到代码的那句话时用
 let marked = [];
 function mark(boxes) {
   marked.forEach((n) => n.remove());
@@ -778,23 +732,6 @@ function mark(boxes) {
     p.el.append(n);
     return n;
   });
-}
-
-function explainSelection(sel) {
-  const range = sel.getRangeAt(0);
-  const { text, rects } = readSelection(range);
-  if (!text) return;
-  const who = PT.whoIs(people, text);
-  if (who) return side.openAuthor(who, self, { getBoundingClientRect: () => rects[0] }); // 划的是作者名：直接查人，不用模型
-  const seg = segmentAt(range.startContainer, rects[0]);
-  const boxes = rects.map((r) => {
-    const at = pagePoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-    return at && { p: at.p, x0: at.x - r.width / 2 / scale, x1: at.x + r.width / 2 / scale, y0: at.y - r.height / 2 / scale, y1: at.y + r.height / 2 / scale };
-  }).filter(Boolean);
-  const anchor = rects[0];
-  side.explain({ selection: text.slice(0, 3000), ...(seg ? contextOf(seg) : { passage: text.slice(0, 3000) }) }, { getBoundingClientRect: () => anchor });
-  sel.removeAllRanges();
-  mark(boxes);
 }
 
 let library = null;
@@ -857,15 +794,6 @@ function jumpTo(ref) {
   mark([{ p, x0: ref.x0 - 4, x1: ref.x1 + 4, y0: ref.y - 2, y1: ref.bottom + 1 }]);
 }
 
-function showExplain() {
-  $('explain').setAttribute('aria-checked', config.explain);
-}
-$('explain').onclick = () => {
-  config.explain = !config.explain;
-  showExplain();
-  PT.api('setExplain', { on: config.explain });
-};
-
 function startSide(paper) {
   side = new PT.Side({ top: PT.BAR_HEIGHT, paper, onLayout: (_, anchor) => layout(anchor), onClose: () => mark([]), onJump: jumpTo });
   side.bindCites(main, (t) => {
@@ -875,12 +803,10 @@ function startSide(paper) {
       passage: () => sourceOf(segmentAt(node, node.getBoundingClientRect())),
     };
   });
-  PT.watchSelection({ root: main, signal: side.abort.signal, enabled: () => config.explain, onSelect: explainSelection });
 }
 
 /** onCover 是封面上写着的作者：论文库没有收录、或者现在查不了时也能点 */
 function markAuthors(ref, onCover) {
-  self = ref;
   if (!ref.title && !ref.arxiv) return;
   main.addEventListener('click', (e) => {
     const a = e.target.closest?.('a.author');
@@ -937,6 +863,11 @@ const more = PT.moreMenu(() => [
 ]);
 $('more').append(PT.icon('gear'));
 $('more').onclick = () => more.toggle($('more'));
+$('note').append(PT.icon('note'));
+$('note').onclick = () => {
+  const text = PT.selectedText();
+  side?.openNotes(text && `${text} (p. ${currentPage() + 1})`);
+};
 
 async function translate() {
   const data = [];
@@ -985,7 +916,7 @@ async function translate() {
     pageCount: pages.length,
     mode,
     signals,
-    paper: { url: source, title, doi, arxiv: found.arxiv, format: 'pdf', refs: refs.map((r) => r.title) },
+    paper: { url: source, title, doi, arxiv: found.arxiv, format: 'pdf', refs: refs.map((r) => r.title), refInfo: PT.refInfo(refs), people: found.people },
     onSegment: place,
     onState: showState,
     onSaved: () => {

@@ -94,13 +94,6 @@
     return { text: now, title: others.length ? T`这一页的译文出自 ${others.join(T('、'))}，接下来用 ${now}` : T`正在用 ${now}，点这里换模型` };
   };
 
-  PT.SWITCH_CSS = `
-          button.switch { display: inline-flex; align-items: center; gap: 6px; }
-          button.switch i { width: 24px; height: 14px; border-radius: 7px; background: var(--line); position: relative; transition: background .15s; }
-          button.switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); transition: transform .15s; }
-          button.switch[aria-checked="true"] i { background: var(--accent); }
-          button.switch[aria-checked="true"] i::after { transform: translateX(10px); }`;
-
   // 工具栏里的控件，网页（Shadow DOM）和 PDF 阅读页（viewer.css 里同样的一份）长得一样
   const BAR_CSS = `
           .part { flex: none; display: flex; align-items: center; gap: 2px; }
@@ -116,7 +109,7 @@
           .seg button[aria-pressed=true] { color: #fff; background: linear-gradient(180deg, #3d66ff, #2447ff); font-weight: 600; }`;
 
   PT.Panel = class {
-    constructor({ onView, onAction, onModel, onMore, onExplain, onRange, onClose }) {
+    constructor({ onView, onAction, onModel, onMore, onRange, onNote, onClose }) {
       this.host = document.createElement('paper-translator-panel');
       const root = this.host.attachShadow({ mode: 'closed' });
       root.innerHTML = `
@@ -128,8 +121,7 @@
           .bar { position: absolute; left: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, #2f5bff, #35e0ff); box-shadow: 0 0 10px rgb(53 224 255 / .55); width: 0; transition: width .3s; }
           ${BAR_CSS}
           ${PT.TIP_CSS}
-          ${PT.SWITCH_CSS}
-          @media (max-width: 760px) { .name { display: none; } .text { flex: 1; } .switch { display: none !important; } }
+          @media (max-width: 760px) { .name { display: none; } .text { flex: 1; } }
           @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
         </style>
         <div class="root" role="region" aria-label="${T`Refract 工具栏`}">
@@ -138,18 +130,18 @@
           <span class="text" role="status"></span>
           <button class="act" hidden></button>
           <div class="part tools" hidden>
-            <button class="switch" role="switch" aria-checked="false" title="${T`选中文字后，在右侧结合上下文解释`}">${T`划词解释`}<i></i></button>
             <button class="pick" aria-haspopup="dialog" aria-expanded="false"><span></span></button>
           </div>
           <div class="part range" hidden>${PT.rangeSwitch()}</div>
           <div class="part views" hidden><div class="seg" role="group" aria-label="${T`显示`}"><button data-view="translated">${T`译文`}</button><button data-view="original">${T`原文`}</button></div></div>
           <div class="part">
+            <button class="icon write" aria-label="${T`笔记`}" title="${T`笔记。先选中一段话再点，会把它引进来`}"></button>
             <button class="icon more" aria-label="${T`设置`}" title="${T`设置`}" aria-haspopup="dialog" aria-expanded="false"></button>
             <button class="icon close" aria-label="${T`关闭并恢复原文`}" title="${T`关闭并恢复原文`}">✕</button>
           </div>
         </div>`;
       const $ = (s) => root.querySelector(s);
-      this.el = { name: $('.name'), text: $('.text'), bar: $('.bar'), act: $('.act'), tools: $('.tools'), views: $('.views'), range: $('.range'), pick: $('.pick'), explain: $('.switch'), more: $('.more') };
+      this.el = { name: $('.name'), text: $('.text'), bar: $('.bar'), act: $('.act'), tools: $('.tools'), views: $('.views'), range: $('.range'), pick: $('.pick'), more: $('.more') };
       this.showProgress = PT.progressTip($('.root'), this.el.text);
       this.el.pick.append(PT.icon('down', 14));
       this.el.more.append(PT.icon('gear'));
@@ -158,7 +150,8 @@
       this.el.act.onclick = () => onAction(this.action);
       this.el.pick.onclick = () => onModel(this.el.pick);
       this.el.more.onclick = () => onMore(this.el.more);
-      this.el.explain.onclick = onExplain;
+      $('.write').append(PT.icon('note'));
+      $('.write').onclick = () => onNote();
       $('.close').onclick = onClose;
       document.documentElement.append(this.host);
       this.setView(true);
@@ -166,10 +159,6 @@
 
     setName(title) {
       this.el.name.textContent = this.el.name.title = title;
-    }
-
-    setExplain(on) {
-      this.el.explain.setAttribute('aria-checked', on);
     }
 
     setView(translated) {

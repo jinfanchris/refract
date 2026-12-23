@@ -6,6 +6,7 @@ const { PT } = globalThis;
 const { el } = PT;
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { claude: 'Claude Code', codex: 'ChatGPT', agy: 'Antigravity', openai: T`OpenAI 兼容接口` };
+// 划词解释 1.2.0 起没有了，留着名字是因为以前的用量记录里还有
 const KINDS = { translate: T`全文翻译`, explain: T`划词解释`, intro: T`引文介绍`, sort: T`自动归类`, concept: T`提取概念`, test: T`测试翻译` };
 
 const full = new Intl.NumberFormat(T.locale());
