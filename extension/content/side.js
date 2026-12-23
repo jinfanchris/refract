@@ -377,7 +377,7 @@
         const to = await PT.pickFolder({ title: s.saved ? T`移到文件夹` : T`添加到文献库`, ok: s.saved ? T`移动` : T`添加`, what: s.saved ? s.saved.title : paper.title, folders: s.folders, current: s.saved ? s.saved.folder : s.lastFolder });
         if (!to || (s.saved && to.id === s.saved.folder)) return;
         try {
-          if (s.saved) await PT.api('setFolder', { ids: [s.saved.id], folder: to.id });
+          if (s.saved) await PT.api('setFolder', { ids: [s.saved.id], folder: to.id, from: s.saved.folder });
           else await PT.api('addRef', { paper, folder: to.id, abstract });
           const next = await PT.api('refState', { paper });
           if (box.isConnected) this.#save(box, next, paper, abstract);

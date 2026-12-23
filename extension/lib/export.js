@@ -1,8 +1,11 @@
 // 导出一个压缩包：论文平铺在 papers 里，一篇一个 Markdown 文件；Index.md 按多级文件夹列出它们；refract-data 是用来导回插件的数据。
-import { readLibrary, listFolders, folderTree } from './library.js';
+import { readLibrary, listFolders, folderTree, homesOf } from './library.js';
 import { packPaper, packLayout } from './cloud.js';
 import { DATA, paperMarkdown, nameAll, indexMarkdown } from './markdown.js';
 import { zip, unzip } from './zip.js';
+
+/** 一篇所在的文件夹，几个用分号隔开 */
+export const pathsOf = (p, tree) => homesOf(p, tree).map((id) => tree.find((f) => f.id === id).path).join('; ');
 
 /** 全部论文 → zip */
 export async function exportAll(labels, onStep) {
@@ -14,7 +17,7 @@ export async function exportAll(labels, onStep) {
   files.push({ name: `${root}/Index.md`, text: indexMarkdown(list, tree, labels, names) });
   for (const [i, p] of list.entries()) {
     onStep(i + 1, list.length);
-    files.push({ name: `${root}/papers/${names.get(p.id)}`, text: await paperMarkdown(p, { labels, path: tree.find((f) => f.id === p.folder)?.path || '' }) });
+    files.push({ name: `${root}/papers/${names.get(p.id)}`, text: await paperMarkdown(p, { labels, path: pathsOf(p, tree) }) });
     files.push({ name: `${root}/${DATA}/papers/${i + 1}.json`, text: JSON.stringify(await packPaper(p.id)) });
   }
   files.push({ name: `${root}/${DATA}/library.json`, text: JSON.stringify(await packLayout()) });

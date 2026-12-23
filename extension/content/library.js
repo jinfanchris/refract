@@ -14,6 +14,7 @@
   /** 发表的年份；没查到发表处的看 arXiv 编号。不知道就是 '' */
   PT.yearOf = (p) => {
     const at = [...(p.labels || []), ...(p.scan?.auto || [])].find((l) => l.id.startsWith('venue:') && /\d\d$/.test(l.text || ''));
+    if (!at && p.year) return p.year;
     const yy = at?.text.match(/(\d\d)$/)[1] || p.id.match(/^arxiv:(\d\d)\d\d\./)?.[1];
     return yy ? (yy > 60 ? 1900 : 2000) + Number(yy) : '';
   };
@@ -385,12 +386,18 @@
     /** 选中的文件夹里的论文，连同子文件夹 */
     get inPlace() {
       if (this.view === 'recent' || this.place === '*') return this.listed;
-      return this.papers.filter((p) => (this.place ? this.#under(p.folder, this.place) : !this.#placeOf(p)));
+      return this.papers.filter((p) => (this.place ? this.#within(p, this.place) : !this.#placeOf(p)));
     }
 
-    /** 这篇在哪个文件夹：{ id, name, path } */
-    folderOf(p) {
-      return this.folders.find((f) => f.id === p.folder) || { id: '', name: T`未分类`, path: T`未分类` };
+    /** 这篇在哪些文件夹：[{ id, name, path }]。正看着一个文件夹时只说它里面的 */
+    foldersOf(p, all = false) {
+      const at = this.#placesOf(p).filter((id) => all || !this.here || this.#under(id, this.here)).map((id) => this.folders.find((f) => f.id === id));
+      return at.length ? at : [{ id: '', name: T`未分类`, path: T`未分类` }];
+    }
+
+    /** 正看着的是哪个文件夹；看全部、浏览记录、未分类时是空的 */
+    get here() {
+      return this.onPlace && !['*', 'recent'].includes(this.place) ? this.place : '';
     }
 
     clearFilter() {
@@ -404,21 +411,25 @@
       const recent = this.view === 'recent';
       this.#popup(at, () => (list.length > 1 ? [
         [T`复制 BibTeX`, () => this.#bibtex(list)],
-        ...(recent ? [[T`从浏览记录移除`, () => this.#forget(list.filter((p) => !p.kept), list.map((p) => p.id))]] : [[T`移到文件夹`, () => this.#move(list)], [T`删除`, () => this.#remove(list), 'danger']]),
-      ] : recent ? this.#visitedMenu(list[0]) : this.#paperMenu(list[0])));
+        ...(recent ? [[T`从浏览记录移除`, () => this.#forget(list.filter((p) => !p.kept), list.map((p) => p.id))]] : [[T`移到文件夹`, () => this.#move(list, this.here)], [T`也放进其他文件夹`, () => this.#also(list)], [T`删除`, () => this.#remove(list), 'danger']]),
+      ] : recent ? this.#visitedMenu(list[0]) : this.#paperMenu(list[0], this.here)));
     }
 
     /** 清单里的行可以拖到左边的文件夹上 */
     dragPapers(row, ids, text) {
-      this.#draggable(row, () => ({ papers: ids() }), text);
+      this.#draggable(row, () => ({ papers: ids(), from: this.here }), text);
     }
 
     keep(p) {
       return this.#keep(p);
     }
 
-    move(list) {
-      return this.#move(list);
+    move(list, from = this.here) {
+      return this.#move(list, from);
+    }
+
+    also(list) {
+      return this.#also(list);
     }
 
     removePapers(list) {
@@ -510,12 +521,12 @@
         this.tree.scrollTop = top;
         return;
       }
-      const total = (id) => shown.filter((p) => this.#placeOf(p) === id).length + this.#children(id).reduce((n, f) => n + total(f.id), 0);
+      const total = (id) => shown.filter((p) => this.#within(p, id)).length; // 在几个子文件夹里的只算一篇
       const branch = (parent) => this.#children(parent).flatMap((f) => {
         const count = total(f.id);
         if (narrowed && !count) return [];
         const open = narrowed || !f.folded || this.peek.has(f.id);
-        return [this.#folder(f, count, open), ...(open ? [...branch(f.id), ...shown.filter((p) => this.#placeOf(p) === f.id).map((p) => this.#paper(p, f.depth + 1))] : [])];
+        return [this.#folder(f, count, open), ...(open ? [...branch(f.id), ...shown.filter((p) => this.#placesOf(p).includes(f.id)).map((p) => this.#paper(p, f.depth + 1, f.id))] : [])];
       });
       // “未分类”一直在，不能改名和删除。新译的论文先落在这里，所以放最上面
       const rows = [];
@@ -543,7 +554,7 @@
     #places() {
       if (!this.said) this.foot.textContent = this.papers.length || this.bytes > 2048 ? T`${this.papers.length} 篇，缓存共 ${PT.formatSize(this.bytes)}` : '';
       if (this.place && !['*', 'recent'].includes(this.place) && this.folders.length && !this.folders.some((f) => f.id === this.place)) return this.go('*'); // 选中的文件夹被删了
-      const total = (id) => this.papers.filter((p) => this.#placeOf(p) === id).length + this.#children(id).reduce((n, f) => n + total(f.id), 0);
+      const total = (id) => this.papers.filter((p) => this.#within(p, id)).length;
       const branch = (parent) => this.#children(parent).flatMap((f) => [this.#folder(f, total(f.id), !f.folded || this.peek.has(f.id)), ...(!f.folded || this.peek.has(f.id) ? branch(f.id) : [])]);
       const top = this.tree.scrollTop;
       this.tree.replaceChildren(el('div', 'gap'), this.#fixed('*', T`全部论文`, 'files', this.papers.length), this.#fixed('recent', T`浏览记录`, 'clock', this.recent.filter((p) => p.until > Date.now()).length),
@@ -668,10 +679,10 @@
       row.ondragenter = (e) => this.dragging && e.preventDefault();
       if (f.id) this.#draggable(row, { folder: f.id }, f.name);
       this.#droppable(row, (at) => {
-        const { paper, papers, folder } = this.dragging;
-        if (papers) return ['drop', () => this.#change('setFolder', { ids: papers, folder: f.id })];
+        const { paper, papers, folder, from = '' } = this.dragging;
+        if (papers) return ['drop', (copy) => this.#put(papers, f, copy ? { add: true } : { from })];
         // 论文拖到文件夹名上放进去，排在最前
-        if (paper) return ['drop', () => this.#change('movePaper', { id: paper, folder: f.id, before: this.papers.find((p) => this.#placeOf(p) === f.id)?.id })];
+        if (paper) return ['drop', () => this.#change('movePaper', { id: paper, from, folder: f.id, before: this.papers.find((p) => (f.id ? this.#placesOf(p).includes(f.id) : !this.#placeOf(p)))?.id })];
         // 文件夹拖到“未分类”上：移到最外层。拖到另一个文件夹上：靠上、靠下是排在它前后，中间是放进它里面
         if (!f.id) return ['above', () => this.#change('moveFolder', { id: folder, parent: '', before: null })];
         if (this.#under(f.id, folder)) return null;
@@ -688,8 +699,18 @@
 
     // ---------- 拖动 ----------
 
+    /** 一篇可以放在几个文件夹里；没有就是未分类 */
+    #placesOf(p) {
+      return [...new Set([p.folder, ...(p.also || [])])].filter((id) => this.folders.some((f) => f.id === id));
+    }
+
     #placeOf(p) {
-      return this.folders.some((f) => f.id === p.folder) ? p.folder : '';
+      return this.#placesOf(p)[0] || '';
+    }
+
+    /** 这篇在不在 top 这个文件夹或者它的子文件夹里 */
+    #within(p, top) {
+      return this.#placesOf(p).some((id) => this.#under(id, top));
     }
 
     #draggable(row, what, text) {
@@ -697,7 +718,7 @@
       row.ondragstart = (e) => {
         this.dragging = typeof what === 'function' ? what() : what;
         this.#closeMenu();
-        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.effectAllowed = this.dragging.papers ? 'copyMove' : 'move';
         e.dataTransfer.setData('text/plain', text);
         setTimeout(() => row.classList.add('moving')); // 等浏览器截好拖动的影子再变淡
       };
@@ -722,35 +743,36 @@
         clear();
         if (!hit) return;
         e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
+        e.dataTransfer.dropEffect = e.altKey && this.dragging.papers ? 'copy' : 'move';
         row.classList.add(hit[0]);
       };
       row.ondragleave = clear;
       row.ondrop = (e) => {
         e.preventDefault();
         clear();
-        at(e)?.[1]();
+        at(e)?.[1](e.altKey);
       };
     }
 
-    #paper(p, depth) {
+    /** at 是这一行在哪个文件夹下面；同一篇可能在几个文件夹下面各有一行 */
+    #paper(p, depth, at = '') {
       const title = PT.paperName(p);
       const button = Object.assign(el('button', 'name', el('span', 'title', title), Object.values(p.formats).some((f) => f.done) ? '' : el('span', 'todo', T`未翻译`)), { title });
-      const row = el('div', `row paper${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), this.#dots(title, () => this.#paperMenu(p)));
+      const row = el('div', `row paper${p.id === this.current ? ' current' : ''}`, button, PT.labelRow(p, this, { filter: (id) => this.toggleLabel(id), spot: (...a) => this.spot(...a) }), this.#dots(title, () => this.#paperMenu(p, at)));
       // 不能直接返回判断结果：onclick 返回 false 会取消点击，标签上的网址就打不开了
       row.onclick = (e) => {
         if (!e.target.closest('.chip, .dots')) this.#open(p, PT.latestFormat(p));
       };
       row.style.setProperty('--depth', depth);
       if (p.id === this.current) button.setAttribute('aria-current', 'page');
-      this.#draggable(row, { paper: p.id }, title);
-      this.#droppable(row, (at) => {
-        const { paper } = this.dragging;
+      this.#draggable(row, { paper: p.id, from: at }, title);
+      this.#droppable(row, (y) => {
+        const { paper, from } = this.dragging;
         if (!paper || paper === p.id) return null;
-        const after = at > 0.5;
-        const mates = this.papers.filter((x) => this.#placeOf(x) === this.#placeOf(p) && x.id !== paper);
+        const after = y > 0.5;
+        const mates = this.papers.filter((x) => (at ? this.#placesOf(x).includes(at) : !this.#placeOf(x)) && x.id !== paper);
         const before = after ? mates[mates.indexOf(p) + 1]?.id : p.id;
-        return [after ? 'below' : 'above', () => this.#change('movePaper', { id: paper, folder: this.#placeOf(p), before })];
+        return [after ? 'below' : 'above', () => this.#change('movePaper', { id: paper, from, folder: at, before })];
       });
       return row;
     }
@@ -807,13 +829,35 @@
       this.#say(T`已添加到“${to.path}”`);
     }
 
-    async #move(list) {
+    /** 放进文件夹 f，放完可以撤销。how 见 lib/library.js 的 setFolder */
+    async #put(ids, f, how = {}) {
+      const places = Object.fromEntries(this.papers.filter((p) => ids.includes(p.id)).map((p) => [p.id, this.#placesOf(p)]));
+      await this.#change('setFolder', { ids, folder: f.id, ...how });
+      this.#say(how.add ? T`也放进了“${f.path || f.name}”` : T`已移到“${f.path || f.name}”`, [T`撤销`, () => this.#change('putBack', { places })], 8000);
+    }
+
+    /** 从一个文件夹里拿走，别的文件夹里还有 */
+    async #take(list, from) {
       this.#closeMenu();
-      const from = this.#placeOf(list[0]);
+      const places = Object.fromEntries(list.map((p) => [p.id, this.#placesOf(p)]));
+      await this.#change('setFolder', { ids: list.map((p) => p.id), folder: '', from });
+      this.#say(T`已从这个文件夹拿走`, [T`撤销`, () => this.#change('putBack', { places })], 8000);
+    }
+
+    /** 原来的文件夹都留着，再多放一个 */
+    async #also(list) {
+      this.#closeMenu();
+      const to = await PT.pickFolder({ title: T`也放进其他文件夹`, ok: T`放进去`, what: list.length > 1 ? T`${list.length} 篇论文` : PT.paperName(list[0]), folders: this.folders });
+      if (to?.id) await this.#put(list.map((p) => p.id), to, { add: true });
+    }
+
+    /** where 是从哪个文件夹移走，别处的留着；没有的话就只放在新的文件夹里 */
+    async #move(list, where = '') {
+      this.#closeMenu();
+      const from = where || this.#placeOf(list[0]);
       const to = await PT.pickFolder({ title: T`移到文件夹`, ok: T`移动`, what: list.length > 1 ? T`${list.length} 篇论文` : PT.paperName(list[0]), folders: this.folders, current: from });
       if (!to || (list.length === 1 && to.id === from)) return;
-      await this.#change('setFolder', { ids: list.map((p) => p.id), folder: to.id });
-      this.#say(T`已移到“${to.path}”`);
+      await this.#put(list.map((p) => p.id), to, { from: where });
     }
 
     async #remove(list) {
@@ -828,17 +872,19 @@
     async #removeFolder(f) {
       this.#closeMenu();
       const subs = this.folders.filter((x) => x.id !== f.id && this.#under(x.id, f.id)).length;
-      const papers = this.papers.filter((p) => this.#under(p.folder, f.id)).length;
+      const inside = this.papers.filter((p) => this.#within(p, f.id));
+      const papers = inside.length;
+      const stay = inside.filter((p) => this.#placesOf(p).some((id) => !this.#under(id, f.id))).length;
       const n = [papers && T`${papers} 篇论文`, subs && T`${subs} 个子文件夹`].filter(Boolean).join(T('、'));
       const up = this.folders.find((x) => x.id === f.parent);
       const yes = await PT.confirm({
         title: T`删除文件夹“${f.name}”？`, ok: T`删除`,
         text: !n ? T`这个文件夹是空的。` : up ? T`里面的 ${n}会移到“${up.name}”。` : subs ? T`里面的论文会移到“未分类”，子文件夹移到最外层。` : T`里面的 ${n}会移到“未分类”。`,
-        check: n ? { label: T`同时删除文件夹里面的所有内容`, text: T`里面的 ${n}会一起删除，论文放进回收站。` } : null,
+        check: n ? { label: T`同时删除文件夹里面的所有内容`, text: `${T`里面的 ${n}会一起删除，论文放进回收站。`}${stay ? T`其中 ${stay} 篇还放在别的文件夹里，会留下。` : ''}` } : null,
       });
       if (!yes) return;
       await this.#change('removeFolder', { id: f.id, all: yes === 'checked' });
-      if (yes === 'checked' && papers) this.#say(T`${papers} 篇已移到回收站，在设置里能找到`, null, 8000);
+      if (yes === 'checked' && papers > stay) this.#say(T`${papers - stay} 篇已移到回收站，在设置里能找到`, null, 8000);
     }
 
     /** 清空“未分类”：里面的论文都放进回收站 */
@@ -865,7 +911,8 @@
       return [['html', T`打开网页版`], ['pdf', T`打开 PDF 版`], ['page', T`打开论文主页`]].filter(([k]) => p.formats[k]).map(([k, text]) => [text, () => this.#open(p, k)]);
     }
 
-    #paperMenu(p) {
+    /** at 是从哪个文件夹里点开的 */
+    #paperMenu(p, at = '') {
       const items = this.#openings(p);
       items.push([T`标签`, () => this.#labelMenu(p.id)]);
       items.push([T`重新生成标签`, () => this.#relabel(p)]);
@@ -881,7 +928,9 @@
           this.#say(e.message);
         }
       }]);
-      items.push([T`移到文件夹`, () => this.#move([p])]);
+      items.push([T`移到文件夹`, () => this.#move([p], at)]);
+      items.push([T`也放进其他文件夹`, () => this.#also([p])]);
+      if (at && this.#placesOf(p).some((id) => !this.#under(id, at))) items.push([T`从这个文件夹拿走`, () => this.#take([p], at)]);
       items.push([T`删除`, () => this.#remove([p]), 'danger']);
       return items;
     }

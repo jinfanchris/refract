@@ -1,7 +1,8 @@
 // 文献库：给零散的段落缓存加一层“哪篇论文用到了哪些”的索引，方便列出、打开和清理。
 //
 // chrome.storage.local 里的记录：
-//   library   { [id]: { id, title, authors, authorCount, name, added, at, size, rank, folder, tags, gist, labels, labelOff, scan, formats: { pdf|html|page: { url, total, done } } } }
+//   library   { [id]: { id, title, authors, authorCount, year, doi, name, added, at, size, rank, folder, also, tags, gist, labels, labelOff, scan, formats: { pdf|html|page: { url, total, done } } } }
+//             doi 是 id 不是 DOI 的论文（例如用 arXiv 编号的）发表版的 DOI
 //             page 是论文主页：从引用里加进来、又没有公开 PDF 的论文先记着它
 //             era 是最近一次整体导入的时间，和别的电脑同步时据此决定谁覆盖谁
 //             rank 是排列顺序，小的在前；打开论文不会改变它。mod 是内容上次改动的时间，备份据此判断要不要更新
@@ -10,10 +11,14 @@
 //             labelOff 是用户从这篇上拿掉的自动标签；
 //             scan { until, open, auto }：自动标签查过了，until 是该再查的时间，open 是看正文里的代码和数据集时用的规则版本，
 //             auto 是上次自动认出来的全部标签，误删以后靠它找回来
-//   folders   [{ id, name, parent, folded }]，parent 是上一级的 id，没有就是最外层；论文的 folder 空着就是未分类
+//   folders   [{ id, name, parent, folded }]，parent 是上一级的 id，没有就是最外层；论文的 folder 空着就是未分类。
+//             一篇可以放在几个文件夹里：folder 是第一个，also 是其余的 [id]
 //   labels    [{ id, name, color, side, gone }]，自动标签的 id 形如 ccf:a、core:a*、venue:sigcomm、dataset、github，
 //             用户自己建的是 u:…；side 是 left 或 right；gone 是用户删掉的自动标签
-//   g:<id>    { abs, refs: [参考文献标题…], info: { 标题: '年份|作者' }, notes }，知识库页面算论文之间的关系用
+//   g:<id>    { abs, notes, refs: [参考文献标题…], info: { 标题: '年份|作者|DOI' }, dois: [只知道 DOI 的…], from, until }，知识库页面算论文之间的关系用。
+//             from 是参考文献从哪来的：paper 从论文里读的（以前存下的没有 from，也是），crossref、openalex 是公开论文库给的；
+//             until 是哪里都没查到时，到什么时候再查
+//   titles    { DOI: '年份|作者|标题' }，上面 dois 里的那些是什么；查不到的是空的。作者 '' 是还没问，'-' 是没有
 //   trash     回收站 { [id]: 和 library 里一样的记录，多一个 gone: 删除时间 }，它的 k:、g:、c: 都还留着
 //   recent    浏览记录 { [id]: { …和 library 里一样的记录, seen: 最后一次打开的时间 } }，只留 24 小时，不进备份。
 //             写过笔记的（noted）不会过期。已经在文献库里的只记 { id, seen }。没进文献库的，译文、摘要、解释也照常放在 c:、k:、g: 里，过期时一起删
@@ -201,13 +206,21 @@ export const readSources = async (ids) => {
 };
 
 /** 摘要和参考文献标题，只存一次；网页版只有被引到的文献，PDF 版更全，留多的那份 */
+/** 有多少条参考文献 */
+export const refCount = (g) => (g?.refs?.length || 0) + (g?.dois?.length || 0);
+
+/** 打开论文时调用：摘要和从论文里读到的参考文献 */
 export const saveSource = (id, { abs = '', refs = [], info = null }) => serial(async () => {
   const { p, save } = await home(id);
   if (!p) return;
   const old = (await readSources([id]))[id];
   const list = [...new Set(refs.filter((t) => titleKey(t).length >= 12).map((t) => t.slice(0, 140)))].slice(0, 200);
-  const next = { ...old, abs: old.abs || abs.slice(0, 900), refs: (old.refs?.length || 0) >= list.length ? old.refs || [] : list };
-  if (info && (!old.info || next.refs !== old.refs)) next.info = Object.fromEntries(next.refs.flatMap((t) => (info[t] ? [[t, String(info[t]).slice(0, 60)]] : [])));
+  // 论文里读到的最准，换掉从公开论文库取来的；只读出来一小半的多半是没认全，还用原来的
+  const online = Boolean(old.from) && old.from !== 'paper';
+  const better = online ? list.length >= refCount(old) / 2 && list.length > 0 : list.length > (old.refs?.length || 0);
+  const next = { ...old, abs: old.abs || abs.slice(0, 900), refs: better ? list : old.refs || [] };
+  if (better) Object.assign(next, { from: 'paper', dois: undefined, until: undefined });
+  if (info && (better || (!online && !old.info))) next.info = Object.fromEntries(next.refs.flatMap((t) => (info[t] ? [[t, String(info[t]).slice(0, 140)]] : [])));
   if (next.abs === old.abs && next.refs === old.refs && next.info === old.info) return;
   p.size += bytes(next) - bytes(old);
   p.mod = Date.now();
@@ -223,6 +236,43 @@ export const setNotes = (id, notes) => serial(async () => {
   await store.set({ ...save, [`g:${id}`]: { ...old, notes: notes.slice(0, 20000) } });
 });
 
+export const readTitles = async () => (await store.get('titles')).titles || {};
+const line = ({ year = '', author = '', title = '' }) => `${year}|${author.replace(/\|/g, ' ')}|${title.slice(0, 200)}`;
+/** titlesOf 的结果并进 titles */
+export const saveTitles = (found) => serial(async () => {
+  const titles = await readTitles();
+  for (const [doi, r] of Object.entries(found)) if (r || !titles[doi]) titles[doi] = r ? line(r) : '';
+  await store.set({ titles });
+});
+
+/**
+ * 从公开论文库取来的参考文献，一次存几篇：[{ id, from, list: [{ title, year, author, doi }], doi: 顺便查到的 DOI, until }]。
+ * 已经从论文里读到的不动
+ */
+export const saveRefs = (all) => serial(async () => {
+  const [library, titles, sources] = [await readLibrary(), await readTitles(), await readSources(all.map((x) => x.id))];
+  const writes = {};
+  for (const { id, from, list = [], doi = '', until = 0 } of all) {
+    const p = library[id];
+    if (!p) continue;
+    if (doi && `doi:${doi}` !== id) p.doi = doi;
+    const old = sources[id];
+    if (!list.length) {
+      if (until && !refCount(old)) writes[`g:${id}`] = { ...old, until };
+      continue;
+    }
+    if (refCount(old) && (!old.from || old.from === 'paper')) continue;
+    const named = list.filter((r) => !r.doi && titleKey(r.title).length >= 12);
+    for (const r of list) if (r.doi && r.title && !titles[r.doi]) titles[r.doi] = line(r);
+    const refs = [...new Set(named.map((r) => r.title.slice(0, 140)))];
+    const next = { ...old, from, refs, info: Object.fromEntries(named.map((r) => [r.title.slice(0, 140), `${r.year}|${r.author.slice(0, 60)}`])), dois: [...new Set(list.map((r) => r.doi).filter(Boolean))], until: undefined };
+    p.size += bytes(next) - bytes(old);
+    p.mod = Date.now();
+    writes[`g:${id}`] = next;
+  }
+  await store.set({ ...writes, library, titles });
+});
+
 /** 记下作者：前几位和总人数 */
 export const setAuthors = (id, names) => serial(async () => {
   const { p, save } = await home(id);
@@ -231,12 +281,14 @@ export const setAuthors = (id, names) => serial(async () => {
   await store.set(save);
 });
 
-/** 删文件夹，里面的子文件夹也删，论文放进回收站。返回放进回收站的 id */
+/** 删文件夹，里面的子文件夹也删，论文放进回收站；还在别的文件夹里的留下。返回放进回收站的 id */
 export async function removeFolderAll(id) {
   const ids = await change((library, folders) => {
     const inside = new Set(folders.filter((f) => under(folders, f.id, id)).map((f) => f.id));
+    const hit = Object.values(library).map((p) => [p, homesOf(p, folders)]).filter(([, at]) => at.some((x) => inside.has(x)));
     folders.splice(0, folders.length, ...folders.filter((f) => !inside.has(f.id)));
-    return Object.values(library).filter((p) => inside.has(p.folder)).map((p) => p.id);
+    for (const [p, at] of hit) if (at.some((x) => !inside.has(x))) putIn(p, at, folders);
+    return hit.filter(([, at]) => at.every((x) => inside.has(x))).map(([p]) => p.id);
   });
   await removePapers(ids);
   return ids;
@@ -250,6 +302,14 @@ const change = (fn) => serial(async () => {
 });
 
 const exists = (folders, id) => folders.some((f) => f.id === id);
+/** 一篇放在哪些文件夹里，没有就是未分类 */
+export const homesOf = (p, folders) => [...new Set([p.folder, ...(p.also || [])])].filter((id) => exists(folders, id));
+function putIn(p, ids, folders) {
+  const [first = '', ...rest] = [...new Set(ids)].filter((id) => exists(folders, id));
+  p.folder = first;
+  if (rest.length) p.also = rest;
+  else delete p.also;
+}
 /** id 是不是在 top 里面（包括它自己） */
 const under = (folders, id, top) => {
   for (let f = folders.find((x) => x.id === id), i = 0; f && i < 50; f = folders.find((x) => x.id === f.parent), i++) if (f.id === top) return true;
@@ -272,7 +332,8 @@ export const addUntranslated = (paper, folder) => serial(async () => {
   await admit(library, id);
   const now = Date.now();
   const p = library[id] ||= { id, title: paper.title, name: '', added: now, at: now, size: 0, formats: { [paper.url ? 'pdf' : 'page']: { url: paper.url || paper.page, done: 0, total: 0, at: now } } };
-  Object.assign(p, { folder: exists(folders, folder) ? folder : '', mod: now });
+  putIn(p, [folder], folders);
+  p.mod = now;
   await store.set({ library, layoutMod: now });
   return id;
 });
@@ -292,16 +353,17 @@ export function folderTree(folders) {
   return out;
 }
 
+const NAME = 60; // 文件夹名最多多少个字
 export const addFolder = (name, parent = '') => change((_, folders) => {
   const up = folders.find((f) => f.id === parent);
-  const f = { id: `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: name.trim().slice(0, 40) || '新文件夹', parent: up ? parent : '' };
+  const f = { id: `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: name.trim().slice(0, NAME) || '新文件夹', parent: up ? parent : '' };
   if (up) up.folded = false;
   folders.unshift(f);
   return f.id;
 });
 export const renameFolder = (id, name) => change((_, folders) => {
   const f = folders.find((x) => x.id === id);
-  if (f && name.trim()) f.name = name.trim().slice(0, 40);
+  if (f && name.trim()) f.name = name.trim().slice(0, NAME);
 });
 export const foldFolder = (id, folded) => change((_, folders) => {
   const f = folders.find((x) => x.id === id);
@@ -312,19 +374,35 @@ export const removeFolder = (id) => change((library, folders) => {
   const gone = folders.find((f) => f.id === id);
   if (!gone) return;
   const up = exists(folders, gone.parent) ? gone.parent : '';
+  const inside = Object.values(library).map((p) => [p, homesOf(p, folders)]).filter(([, at]) => at.includes(id));
   folders.splice(0, folders.length, ...folders.filter((x) => x.id !== id));
   for (const f of folders) if (f.parent === id) f.parent = up;
-  for (const p of Object.values(library)) if (p.folder === id) p.folder = up;
+  for (const [p, at] of inside) putIn(p, at.map((x) => (x === id ? up : x)), folders);
 });
-export const setFolder = (ids, folder) => change((library, folders) => ids.forEach((id) => library[id] && (library[id].folder = exists(folders, folder) ? folder : '')));
+/**
+ * 放进 folder（空着是未分类）。add：原来的文件夹都留着，再多放一个；
+ * from：从这个文件夹（和它里面的）挪走，别处的留着；都不给就只放在新的文件夹里
+ */
+export const setFolder = (ids, folder, { from = '', add = false } = {}) => change((library, folders) => {
+  for (const id of ids) {
+    const p = library[id];
+    if (!p) continue;
+    const now = homesOf(p, folders);
+    putIn(p, [...(add ? now : from ? now.filter((x) => !under(folders, x, from)) : []), folder], folders);
+  }
+});
+/** 照原样放回去：{ 论文 id: [文件夹 id…] }，撤销移动用 */
+export const putBack = (places) => change((library, folders) => {
+  for (const [id, at] of Object.entries(places)) if (library[id] && Array.isArray(at)) putIn(library[id], at, folders);
+});
 
-/** 把论文放到 folder 里、排在 before 前面；before 为空就放到最后 */
-export const movePaper = (id, folder, before) => change((library, folders) => {
+/** 把论文放到 folder 里、排在 before 前面；before 为空就放到最后。from 是从哪个文件夹拖来的，别处的留着 */
+export const movePaper = (id, folder, before, from = '') => change((library, folders) => {
   const p = library[id];
   if (!p) return;
-  const place = (x) => (exists(folders, x.folder) ? x.folder : '');
-  p.folder = folder;
-  const list = Object.values(library).filter((x) => x.id !== id && place(x) === folder).sort((a, b) => rankOf(a) - rankOf(b));
+  const here = (x) => (folder ? homesOf(x, folders).includes(folder) : !homesOf(x, folders).length);
+  putIn(p, [...(from ? homesOf(p, folders).filter((x) => x !== from) : []), folder], folders);
+  const list = Object.values(library).filter((x) => x.id !== id && here(x)).sort((a, b) => rankOf(a) - rankOf(b));
   const at = list.findIndex((x) => x.id === before);
   list.splice(at < 0 ? list.length : at, 0, p);
   // 整个文件夹重新编号，简单可靠；新论文的序号是负的时间，仍然会排在最前面
@@ -343,8 +421,8 @@ export const moveFolder = (id, parent, before) => change((_, folders) => {
 /** 把未分类的论文放进现有的文件夹：[{ id, folder }]。这期间用户已经放好的不动。返回放好的 id */
 export const assignFolders = (results) => change((library, folders) => results.filter(({ id, folder }) => {
   const p = library[id];
-  if (!p || exists(folders, p.folder) || !exists(folders, folder)) return false;
-  p.folder = folder;
+  if (!p || homesOf(p, folders).length || !exists(folders, folder)) return false;
+  putIn(p, [folder], folders);
   return true;
 }).map((r) => r.id));
 
@@ -501,7 +579,8 @@ export const keepPaper = (id, folder) => serial(async () => {
   const [library, folders] = [await readLibrary(), await listFolders()];
   await admit(library, id);
   if (!library[id]) return false;
-  Object.assign(library[id], { folder: exists(folders, folder) ? folder : '', mod: Date.now() });
+  putIn(library[id], [folder], folders);
+  library[id].mod = Date.now();
   await store.set({ library, layoutMod: Date.now() });
   return true;
 });
@@ -518,7 +597,7 @@ export const replaceLibrary = (bundles, layout, extra = {}) => serial(async () =
   const now = Date.now();
   const text = (v, max) => String(v ?? '').slice(0, max);
   const folders = [];
-  for (const { id, name, parent } of layout.folders) if (typeof id === 'string' && id && !exists(folders, id)) folders.push({ id, name: text(name, 40) || 'Folder', parent: typeof parent === 'string' ? parent : '' });
+  for (const { id, name, parent } of layout.folders) if (typeof id === 'string' && id && !exists(folders, id)) folders.push({ id, name: text(name, NAME) || 'Folder', parent: typeof parent === 'string' ? parent : '' });
   // 上级不在了的、绕成一圈的，放到最外层
   for (const f of folders) {
     const seen = new Set([f.id]);
@@ -533,12 +612,13 @@ export const replaceLibrary = (bundles, layout, extra = {}) => serial(async () =
   const library = {};
   const writes = {};
   for (const b of bundles) {
-    const { title, authors, authorCount, name, added, at, tags, gist, labels: own, labelOff, scan, formats } = b.meta;
+    const { title, authors, authorCount, year, doi, name, added, at, tags, gist, labels: own, labelOff, scan, formats } = b.meta;
     const urls = Object.fromEntries(Object.entries(formats).filter(([k, f]) => ['pdf', 'html', 'page'].includes(k) && /^(https?|file):/i.test(f?.url || '')));
     if (!Object.keys(urls).length) continue;
     const place = layout.place?.[b.id] || {};
     const keys = { t: b.keys.t, ...(b.keys.o ? { o: b.keys.o } : {}), x: b.keys.x || [] };
-    library[b.id] = { ...JSON.parse(JSON.stringify({ title, authors, authorCount, name, added, at, tags, gist, labels: own, labelOff, scan })), id: b.id, formats: urls, folder: exists(folders, place.folder) ? place.folder : '', ...(Number.isFinite(place.rank) ? { rank: place.rank } : {}), mod: now, era: now, size: 0 };
+    library[b.id] = { ...JSON.parse(JSON.stringify({ title, authors, authorCount, year, doi, name, added, at, tags, gist, labels: own, labelOff, scan })), id: b.id, formats: urls, folder: exists(folders, place.folder) ? place.folder : '', ...(Number.isFinite(place.rank) ? { rank: place.rank } : {}), mod: now, era: now, size: 0 };
+    putIn(library[b.id], [place.folder, ...(Array.isArray(place.also) ? place.also : [])], folders);
     writes[`k:${b.id}`] = keys;
     writes[`g:${b.id}`] = b.source || {};
   }
@@ -654,4 +734,82 @@ export async function usage() {
 
 export const removeStray = () => serial(async () => store.remove(await strayKeys()));
 
-export const removeAll = () => serial(async () => store.remove((await everyKey()).filter((k) => ['library', 'trash', 'recent', 'folders', 'labels', 'layoutMod'].includes(k) || /^[crkg]:/.test(k))));
+export const removeAll = () => serial(async () => store.remove((await everyKey()).filter((k) => ['library', 'trash', 'recent', 'folders', 'labels', 'layoutMod', 'titles'].includes(k) || /^[crkg]:/.test(k))));
+
+// ---------- 从别的软件加进来 ----------
+
+/** 这些论文里有几篇文献库里已经有了 */
+export async function countSaved(papers) {
+  const library = await readLibrary();
+  return papers.filter((p) => library[resolve(library, p)]).length;
+}
+
+/**
+ * 加一批论文，现有的都不动：已经有的只补上文件夹和缺的信息。
+ * tree     [{ key, name, parent: 上级的 key, leaf }]，上级在前。同一级里同名的文件夹接着用，再加一次不会多出一份
+ * papers   [{ title, doi, arxiv, url, authors, year, abs, added, folders: [key…], formats, labels, until }]
+ * 返回 { added: [id], met: 已经有的篇数, folders: [新建的文件夹 id], places: 已有论文原来的位置 }
+ */
+export const addMany = (tree, papers) => serial(async () => {
+  const [library, folders, labels] = [await readLibrary(), await listFolders(), await listLabels()];
+  const now = Date.now();
+  const made = [];
+  const idOf = new Map();
+  for (const [i, f] of tree.entries()) {
+    const parent = idOf.get(f.parent) || '';
+    const name = f.name.slice(0, NAME) || 'Folder';
+    let hit = folders.find((x) => x.name === name && (exists(folders, x.parent) ? x.parent : '') === parent);
+    if (!hit) {
+      hit = { id: `f${now.toString(36)}z${i.toString(36)}`, name, parent, ...(f.leaf ? { folded: true } : {}) }; // 阅读页的侧栏里先折着，不然几百篇全铺开
+      folders.push(hit);
+      made.push(hit.id);
+    }
+    idOf.set(f.key, hit.id);
+  }
+  const [added, places, writes] = [[], {}, {}];
+  let met = 0;
+  for (const p of papers) {
+    const id = resolve(everyPaper(library, await readRecent()), p);
+    const kept = Boolean(library[id]);
+    await admit(library, id);
+    const to = p.folders.map((k) => idOf.get(k)).filter(Boolean);
+    const old = library[id];
+    if (old) {
+      if (kept && !added.includes(id)) {
+        met++;
+        places[id] ??= homesOf(old, folders);
+      } else if (!kept) added.push(id);
+      putIn(old, [...homesOf(old, folders), ...to], folders);
+      if (!old.authorCount && p.authors.length) Object.assign(old, { authors: p.authors.slice(0, 6), authorCount: p.authors.length });
+      if (p.year) old.year ||= p.year;
+      if (p.doi && `doi:${p.doi.toLowerCase()}` !== id) old.doi ||= p.doi.toLowerCase();
+      old.mod = now;
+      continue;
+    }
+    for (const { id: l, name, color, side } of p.labels) if (!labels.some((x) => x.id === l)) labels.push({ id: l, name, color, side });
+    const auto = p.labels.map((l) => ({ id: l.id, ...(l.text ? { text: l.text } : {}) }));
+    const paper = library[id] = {
+      id, title: p.title, ...(p.authors.length ? { authors: p.authors.slice(0, 6), authorCount: p.authors.length } : {}), ...(p.year ? { year: p.year } : {}), ...(p.doi && `doi:${p.doi.toLowerCase()}` !== id ? { doi: p.doi.toLowerCase() } : {}),
+      name: '', added: p.added, at: 0, mod: now, formats: p.formats, labels: auto, scan: { until: p.until, auto },
+    };
+    putIn(paper, to, folders);
+    writes[`g:${id}`] = { abs: p.abs.slice(0, 900), refs: [] };
+    paper.size = bytes(writes[`g:${id}`]);
+    added.push(id);
+  }
+  await store.set({ ...writes, library, folders, labels, layoutMod: now });
+  return { added, met, folders: made, places };
+});
+
+/** 撤销上面那一步：加进来的放进回收站，原来就有的放回原处，新建的文件夹里没有别的论文就删掉 */
+export async function undoMany({ added = [], folders: made = [], places = {} }) {
+  await removePapers(added);
+  await putBack(places);
+  await change((library, folders) => {
+    // 从里往外删
+    for (const id of [...made].reverse()) {
+      if (folders.some((f) => f.parent === id) || Object.values(library).some((p) => homesOf(p, folders).includes(id))) continue;
+      folders.splice(folders.findIndex((f) => f.id === id), exists(folders, id) ? 1 : 0);
+    }
+  });
+}

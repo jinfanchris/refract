@@ -64,16 +64,18 @@
     .row button { min-width: 76px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 9px; }
     .row .ok { border-color: transparent; background: #d3303f; color: #fff; font-weight: 600; }
     .row .ok:hover { background: #b92533; }
+    .row .ok.calm { background: #2447ff; }
+    .row .ok.calm:hover { background: #3d5cff; }
     .row :focus-visible { outline-offset: 2px; }`;
 
   /**
    * 居中的确认框，等用户选。what 是要处理的东西（可以不写）。返回 true 表示确定；取消、Esc、点空白处都是 false。
    * check 是一个可以勾的选项 { label, text }，勾上后说明换成它的 text；这时确定返回 'plain' 或 'checked'
    */
-  PT.confirm = ({ title, what = '', text, ok, check = null }) => new Promise((resolve) => {
+  PT.confirm = ({ title, what = '', text, ok, check = null, calm = false }) => new Promise((resolve) => {
     const host = document.createElement('paper-translator-ask');
     const cancel = Object.assign(el('button', '', T`取消`), { type: 'button', autofocus: true });
-    const yes = Object.assign(el('button', 'ok', ok), { type: 'button' });
+    const yes = Object.assign(el('button', calm ? 'ok calm' : 'ok', ok), { type: 'button' }); // calm：不删东西的，不用红色
     const note = el('p', '', text);
     const tick = check && Object.assign(el('input'), { type: 'checkbox', onchange: () => (note.textContent = tick.checked ? check.text : text) });
     const box = el('dialog', '', el('h2', '', title), what && el('p', 'what', what), note, check ? el('label', 'tick', tick, el('span', '', check.label)) : '', el('div', 'row', cancel, yes));

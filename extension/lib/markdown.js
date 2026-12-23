@@ -1,6 +1,6 @@
 // 一篇论文 → 一个能直接打开看的 Markdown 文件，以及全部论文的索引。导出用。
 // 文件名、标题和说明一律用英文，和界面语言无关，这里不用 T；用户自己写的、模型译的内容原样放。
-import { readKeys, readSources, translationOf } from './library.js';
+import { readKeys, readSources, translationOf, homesOf } from './library.js';
 
 export const DATA = 'refract-data';
 const safe = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^\.+/, '').trim().slice(0, 100).trim() || 'paper';
@@ -65,10 +65,9 @@ export function indexMarkdown(papers, tree, labels, names) {
     const tags = (p.labels || []).map((x) => [labels.find((l) => l.id === x.id), x]).filter(([l]) => l && !l.gone).map(([l, x]) => `\`${l.name}${x.text || ''}\``);
     return `- [${(p.title || p.name).replace(/[[\]]/g, ' ')}](papers/${encodeURIComponent(names.get(p.id)).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)})${tags.length ? ` ${tags.join(' ')}` : ''}`;
   };
-  const known = new Set(tree.map((f) => f.id));
-  const loose = papers.filter((p) => !known.has(p.folder));
+  const loose = papers.filter((p) => !homesOf(p, tree).length);
   const parts = ['# Library index', `${papers.length} ${papers.length === 1 ? 'paper' : 'papers'}, exported ${new Date().toLocaleDateString('sv')}. The files are in the papers folder; the headings below follow your folders in Refract.`];
-  for (const f of tree) parts.push(`${'#'.repeat(Math.min(6, f.depth + 2))} ${f.name}`, papers.filter((p) => p.folder === f.id).map(link).join('\n'));
+  for (const f of tree) parts.push(`${'#'.repeat(Math.min(6, f.depth + 2))} ${f.name}`, papers.filter((p) => homesOf(p, tree).includes(f.id)).map(link).join('\n'));
   if (loose.length) parts.push('## Unfiled', loose.map(link).join('\n'));
   return parts.filter(Boolean).join('\n\n') + '\n';
 }

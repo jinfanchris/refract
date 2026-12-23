@@ -1,6 +1,6 @@
 // 知识库：左边选文件夹，中间是这个文件夹里的论文，右边是选中那篇的详情。
 // “引用脉络”和“值得补充”看的也是左边选中的文件夹。
-import { readSources } from '../lib/library.js';
+import { readSources, readTitles } from '../lib/library.js';
 import { getSettings } from '../lib/settings.js';
 import { relate } from './relations.js';
 import { drawPapers } from './papers.js';
@@ -29,8 +29,10 @@ export const state = {
   shown: null, // 详情里的：{ type: 'paper' | 'ref', id }
   sources: {},
   rel: relate([], {}),
+  fill: null, // 正在补参考文献：{ left, failed }
+  how: saved.how ?? true, // “引用关系怎么来的”展开着没有
 };
-const remember = () => localStorage.setItem('kb', JSON.stringify({ view: state.view, order: state.order, place: tree.place }));
+const remember = () => localStorage.setItem('kb', JSON.stringify({ view: state.view, order: state.order, place: tree.place, how: state.how }));
 
 const { kbWidth } = await getSettings();
 document.head.append(el('style', '', PT.LABEL_CSS));
@@ -50,10 +52,10 @@ async function refresh() {
   const sign = pool.map((p) => `${p.id} ${p.mod || 0}`).join('|');
   if (sign !== loaded) {
     loaded = sign;
-    const sources = await readSources(pool.map((p) => p.id));
+    const [sources, titles] = [await readSources(pool.map((p) => p.id)), await readTitles()];
     if (sign !== loaded) return;
     state.sources = { ...sources, ...(writing() ? { [state.shown.id]: state.sources[state.shown.id] } : {}) };
-    state.rel = relate(pool, state.sources);
+    state.rel = relate(pool, state.sources, titles);
   }
   if (place !== tree.place) {
     place = tree.place;
@@ -68,7 +70,8 @@ async function refresh() {
 
 let timer;
 chrome.storage.onChanged.addListener((changes) => {
-  if (!['library', 'recent', 'folders', 'labels', 'settings'].some((k) => changes[k])) return;
+  if (changes.titles) loaded = ''; // 参考文献的标题查到了，关系要重新算
+  if (!['library', 'recent', 'folders', 'labels', 'settings', 'titles'].some((k) => changes[k])) return;
   clearTimeout(timer);
   timer = setTimeout(() => tree.refresh(), 200);
 });
@@ -108,6 +111,8 @@ export function search(text) {
   if (state.view === 'missing') state.view = 'papers';
   tree.find(text);
 }
+
+export const redraw = () => render();
 
 function render(moved = false) {
   remember();
@@ -221,7 +226,31 @@ async function showBackup(got) {
 $('backup').onclick = () => PT.api('openOptions', { section: 'data' });
 chrome.storage.local.onChanged.addListener((c) => c.cloud && showBackup());
 showBackup().then((s) => s && PT.api('cloudSync').catch(() => {}).then(() => showBackup()));
-PT.api('tidyUp').catch(() => {}); // 在后台补作者、重查到期的发表信息
+// 在后台补作者、重查到期的发表信息，一次十来篇；页面开着就接着补
+(async () => {
+  while (await PT.api('tidyUp').catch(() => 0) && !document.hidden);
+})();
+
+// 还没打开过的论文，参考文献到公开论文库里补，见 background.js 的 fillRefs。页面开着就一步步做
+let busy = false;
+async function fill() {
+  if (busy) return;
+  busy = true;
+  do {
+    state.fill = await PT.api('fillRefs').catch(() => ({ left: 0, failed: true }));
+    if (state.view !== 'papers') render();
+  } while (state.fill?.left && !document.hidden);
+  busy = false;
+}
+fill();
+document.addEventListener('visibilitychange', () => !document.hidden && state.fill?.left && fill());
+let later;
+chrome.storage.onChanged.addListener((c) => {
+  // 页面开着时又加进来新的论文
+  if (!c.library || Object.keys(c.library.newValue || {}).length <= Object.keys(c.library.oldValue || {}).length) return;
+  clearTimeout(later);
+  later = setTimeout(fill, 1500);
+});
 
 // 在不像论文的网页上点图标会来到这里。万一认错了，给一个翻译那个网页的入口
 async function showFrom() {

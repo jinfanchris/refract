@@ -96,6 +96,22 @@ main > section { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stabl
 .key i { width: 18px; height: 2px; border-radius: 1px; background: var(--out); }
 .key i.in { background: var(--in); }
 
+/* 引用关系怎么来的 */
+.origin { margin: 0 20px 14px; color: var(--dim); font-size: 12.5px; line-height: 1.55; }
+.origin.full { padding: 11px 14px 12px; background: var(--quote); border-radius: 10px; }
+.ohead { display: flex; align-items: baseline; gap: 14px; }
+.ohead > :first-child { color: var(--fg); }
+.ohead .link { margin-left: auto; font-size: 12.5px; }
+.going::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--out); animation: pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .25; } }
+.osteps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin: 10px 0 9px; }
+.ostep b { display: block; color: var(--fg); font-size: 17px; line-height: 1.35; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ostep strong { color: var(--fg); font-weight: 600; }
+.origin p { margin: 2px 0 0; }
+.origin .ofoot { padding-top: 9px; border-top: 1px solid var(--line); }
+@container (max-width: 720px) { .osteps { grid-template-columns: 1fr; gap: 10px; } }
+@media (prefers-reduced-motion: reduce) { .going::before { animation: none; } }
+
 /* 引用脉络 */
 .lines { position: relative; border-top: 1px solid var(--line); }
 .arcs { position: absolute; left: 68px; top: 0; pointer-events: none; }
@@ -105,6 +121,9 @@ main > section { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stabl
 .arcs path.out { stroke: var(--out); stroke-width: 2; opacity: 1; }
 .arcs path.in { stroke: var(--in); stroke-width: 2; opacity: 1; }
 .lit .arcs circle.near { fill: var(--fg); }
+.arcs circle[data-blank] { fill: var(--bg); stroke: var(--dot); }
+.lit .arcs circle[data-blank].near { fill: var(--bg); stroke: var(--fg); }
+.key i.ring { width: 9px; height: 9px; border: 2px solid var(--dot); border-radius: 50%; background: none; }
 .ln { display: grid; grid-template-columns: 60px var(--arcs) minmax(0, 1fr) 126px 100px; align-items: center; gap: 0 8px; width: 100%; height: 34px; padding: 0 20px 0 0; border-radius: 0; font-size: 13px; text-align: left; }
 .ln > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ln:hover { background: color-mix(in srgb, var(--quote) 70%, transparent); }
@@ -123,7 +142,8 @@ main > section { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stabl
 #detail h3 span { margin-left: 5px; font-weight: 400; }
 #detail summary { cursor: pointer; }
 #detail p { margin: 0 0 10px; }
-#detail .by { color: var(--dim); }
+#detail .by, #detail .source { color: var(--dim); }
+#detail .source { margin-top: 18px; font-size: 12px; }
 #detail .chips1 { flex-wrap: wrap; width: auto; margin: 0 0 14px; }
 .close { position: absolute; right: 12px; top: 12px; color: var(--dim); }
 .open { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -133,6 +153,7 @@ main > section { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stabl
 .place { display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 6px; margin-left: -6px; color: var(--dim); }
 .place span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .place svg { flex: none; }
+.place.more { color: var(--link); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { padding: 2px 10px; background: var(--quote); border-radius: 12px; }
 .chips button:hover { background: var(--hover); }

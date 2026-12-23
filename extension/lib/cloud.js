@@ -9,7 +9,7 @@
 //   { root, name, last, error, pushed: { id: mod }, seen: { 文件名: 修改时间 }, layout: 文件夹结构的改动时间, gone: [id], cleared: 本机清空过, replace: 刚导入过，备份要整个换成本机的 }
 import { keyFor } from './cache.js';
 import { cloudCall } from './local.js';
-import { readLibrary, readTrash, takeBack, purgePapers, replaceLibrary, readKeys, readSources, listFolders, listLabels, allKeys, placesOf, setPlaces, serial } from './library.js';
+import { readLibrary, readTrash, takeBack, purgePapers, replaceLibrary, readKeys, readSources, listFolders, listLabels, allKeys, placesOf, setPlaces, serial, refCount } from './library.js';
 
 const store = chrome.storage.local;
 const INDEX = 'library.json';
@@ -32,8 +32,8 @@ export async function packPaper(id) {
   const [library, keys, sources] = [await readLibrary(), await readKeys(id), await readSources([id])];
   const p = library[id];
   if (!p) return null;
-  const { title, authors, authorCount, name, added, at, tags, gist, labels, labelOff, scan, formats } = p;
-  return { v: 1, id, mod: modOf(p), ...(p.era ? { era: p.era } : {}), meta: { title, authors, authorCount, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
+  const { title, authors, authorCount, year, doi, name, added, at, tags, gist, labels, labelOff, scan, formats } = p;
+  return { v: 1, id, mod: modOf(p), ...(p.era ? { era: p.era } : {}), meta: { title, authors, authorCount, year, doi, name, added, at, tags, gist, labels, labelOff, scan, formats }, keys, source: sources[id], data: await store.get(allKeys(keys)) };
 }
 
 const joinNotes = (mine = '', theirs = '', theirsNewer) => {
@@ -74,7 +74,10 @@ export const mergePaper = (b) => serial(async () => {
   const [ms, ts] = [sources[b.id], b.source || {}];
   const notes = joinNotes(ms.notes, ts.notes, newer);
   if (mine && notes !== (ts.notes || '')) extra = true;
-  const source = { ...(newer ? { ...ms, ...ts } : { ...ts, ...ms }), ...(notes ? { notes } : {}) };
+  // 参考文献的几项是一套，不能一边取一半：从论文里读到的优先，都不是就取多的
+  const good = (g) => (refCount(g) && (!g.from || g.from === 'paper') ? 1e6 : 0) + refCount(g);
+  const { refs, info, dois, from, until } = good(ts) > good(ms) || (newer && good(ts) === good(ms)) ? ts : ms;
+  const source = { ...(newer ? { ...ms, ...ts } : { ...ts, ...ms }), refs, info, dois, from, until, ...(notes ? { notes } : {}) };
   const meta = newer ? { ...mine, ...b.meta } : { ...b.meta, ...mine };
   const formats = { ...b.meta.formats };
   for (const [k, f] of Object.entries(mine?.formats || {})) if (!formats[k] || f.at > formats[k].at) formats[k] = f;
@@ -88,7 +91,7 @@ export const mergePaper = (b) => serial(async () => {
 export async function packLayout() {
   const [library, folders, { layoutMod = 0 }] = [await readLibrary(), await listFolders(), await store.get('layoutMod')];
   // 旧版本没记改动时间，有内容就当作很早以前改的，免得漏掉
-  return { v: 1, mod: layoutMod || (folders.length || Object.keys(library).length ? 1 : 0), folders: folders.map(({ id, name, parent }) => ({ id, name, parent: parent || '' })), labels: await listLabels(), place: Object.fromEntries(Object.values(library).filter((p) => p.folder || p.rank !== undefined).map((p) => [p.id, { folder: p.folder || '', rank: p.rank }])) };
+  return { v: 1, mod: layoutMod || (folders.length || Object.keys(library).length ? 1 : 0), folders: folders.map(({ id, name, parent }) => ({ id, name, parent: parent || '' })), labels: await listLabels(), place: Object.fromEntries(Object.values(library).filter((p) => p.folder || p.rank !== undefined).map((p) => [p.id, { folder: p.folder || '', also: p.also || [], rank: p.rank }])) };
 }
 
 /**
@@ -112,7 +115,11 @@ export const mergeLayout = (b, keep = true) => serial(async () => {
   for (const p of Object.values(library)) {
     const place = b.place?.[p.id];
     if (place && (newer || p.folder === undefined)) Object.assign(p, place);
-    if (p.folder && !ids.has(p.folder)) p.folder = '';
+    // 旧版本的备份里没有 also，这时本机的留着
+    const [first = '', ...rest] = [...new Set([p.folder, ...(p.also || [])])].filter((x) => ids.has(x));
+    p.folder = first;
+    if (rest.length) p.also = rest;
+    else delete p.also;
   }
   // 本机独有的文件夹要写回备份，所以算一次新的改动
   await store.set({ library, folders, labels, layoutMod: keep && (own.length || mineOnly.length) ? Date.now() : Math.max(b.mod, layoutMod) });

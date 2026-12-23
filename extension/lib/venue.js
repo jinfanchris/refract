@@ -31,11 +31,17 @@ export const describeVenue = (label) => {
   return v ? { ...label, also: v.also.filter((x) => !x.includes(' ')), full: v.full } : label;
 };
 const SIDE = /\b(workshops?|companion|adjunct|posters?|demos?|demonstrations?|tutorials?|doctoral|extended abstracts|findings|co-located)\b/i;
-const MEETING = /\b(conference|symposium|workshops?|meeting|proceedings|proc\.|congress|usenix)\b/i;
-const JOURNAL = /\b(journal|transactions|trans\.|letters|lett\.|magazine|mag\.|review|newsletter|surveys|notices|communications of)\b/i;
+const MEETING = /\b(conference|symposium|workshops?|meeting|proceedings|proc|congress|usenix)\b/i;
+const JOURNAL = /\b(journal|transactions|trans|letters|lett|magazine|mag|review|rev|newsletter|surveys|notices|communications of)\b/i;
 
 /** 名字 → 表里的一行。side 表示是附属的研讨会、海报之类，不算这个会的级别 */
 export function matchVenue(name) {
+  const hit = lookUp(name);
+  // HotNets 自己就是研讨会，Surveys & Tutorials 的刊名里就有 tutorials，这些不算附属
+  return hit?.side && SIDE.test(hit.venue.full) ? { ...hit, side: '' } : hit;
+}
+
+function lookUp(name) {
   if (!name) return null;
   const text = fold(name);
   const side = /\bfindings\b/i.test(text) ? ' Findings' : /workshop/i.test(text) ? ' W' : SIDE.test(text) ? ' Companion' : '';
@@ -87,6 +93,14 @@ export function fromUrl(url) {
   if (m) return found(`${m[2] ? 'Findings ' : ''}${m[3].toUpperCase()}`, m[1]);
   m = url.match(/(?:proceedings\.neurips|papers\.nips)\.cc\/paper(?:_files\/paper)?\/(\d{4})\//i);
   return m ? found('NeurIPS', m[1]) : null;
+}
+
+/** 只查自带的表，不联网：网址，或者一串会议、期刊的名字。返回和 findVenue 里一样的 venue */
+export function venueOf({ url = '', names = [], year = 0 }) {
+  const hit = fromUrl(url) || names.map((n) => matchVenue(n)).find(Boolean);
+  if (!hit) return null;
+  const { venue, side } = hit;
+  return { id: `venue:${plain(venue.abbr)}`, name: venue.abbr, year: hit.year || year || yearOf(names.join(' ')), ...(side ? { side } : { ccf: venue.ccf, core: venue.core }) };
 }
 
 /** 首页上写明的发表信息：ACM 的 “SIGCOMM ’18, August 20–25”、“Published as a conference paper at ICLR 2021”、页眉的期刊名 */

@@ -1,6 +1,7 @@
 // 引用脉络：选中文件夹里的论文按年份从早到晚排，左边的弧线连起谁引用了谁。
 // 每行一样高，行和线的位置对得上；停在一篇上，只亮和它有关的线。
 import { state, button, show, openPaper } from './kb.js';
+import { origin } from './origin.js';
 
 const { PT } = globalThis;
 const { el } = PT;
@@ -15,7 +16,8 @@ const svg = (tag, attrs) => {
 export function drawLineage(box, papers) {
   const here = new Set(papers.map((p) => p.id));
   const cites = state.rel.cites.filter((c) => here.has(c.from) && here.has(c.to));
-  if (!cites.length) return box.replaceChildren(el('div', 'empty', papers.length < 2 ? T`这里至少要有两篇论文，才看得出谁引用了谁。可以在左边换一个文件夹，或者点“全部论文”。` : T`这里的论文没有互相引用。参考文献要打开过论文才认得出来；只从引用里添加、还没打开过的，先打开一次。`));
+  if (!cites.length) return box.replaceChildren(origin(papers), el('div', 'empty', papers.length < 2 ? T`这里至少要有两篇论文，才看得出谁引用了谁。可以在左边换一个文件夹，或者点“全部论文”。` : T`这里的论文没有互相引用。`));
+  const blank = (p) => !state.rel.from.has(p.id); // 不知道它引用了谁
   const times = new Map(papers.map((p) => [p.id, cites.filter((c) => c.to === p.id).length]));
   const linked = new Set(cites.flatMap((c) => [c.from, c.to]));
   const early = (a, b) => (PT.yearOf(a) || 9999) - (PT.yearOf(b) || 9999) || times.get(b.id) - times.get(a.id) || a.title.localeCompare(b.title);
@@ -47,7 +49,7 @@ export function drawLineage(box, papers) {
     const d = bend(Math.abs(a - b));
     return Object.assign(svg('path', { d: `M${x} ${y(a)}C${x - d} ${y(a)} ${x - d} ${y(b)} ${x} ${y(b)}` }), { cite: c });
   });
-  const dots = rows.map((p, i) => svg('circle', { cx: x, cy: y(i), r: 3.5 + Math.min(4, times.get(p.id) * 0.8) }));
+  const dots = rows.map((p, i) => svg('circle', { cx: x, cy: y(i), r: 3.5 + Math.min(4, times.get(p.id) * 0.8), ...(blank(p) ? { 'data-blank': '' } : {}) }));
   art.append(...arcs, ...dots);
 
   const row = (p, before) => {
@@ -83,12 +85,19 @@ export function drawLineage(box, papers) {
   });
   chart.onmouseleave = () => light(now());
   light(now());
-  const rest = el('div', 'lines', ...alone.map((p, i) => row(p, i ? PT.yearOf(alone[i - 1]) : null)));
-  rest.style.setProperty('--arcs', `${width}px`); // 标题和上面的对齐
+  const block = (title, list) => {
+    if (!list.length) return [];
+    const lines = el('div', 'lines', ...list.map((p, i) => row(p, i ? PT.yearOf(list[i - 1]) : null)));
+    lines.style.setProperty('--arcs', `${width}px`); // 标题和上面的对齐
+    return [el('h2', 'apart', title), lines];
+  };
   const y0 = box.scrollTop;
-  box.replaceChildren(
-    el('div', 'legend', el('span', 'note', T`按年份从早到晚，弧线连着引用关系。停在一篇上，只亮和它有关的`), el('span', 'key', el('i', 'out'), T`它引用的`), el('span', 'key', el('i', 'in'), T`引用它的`)),
+  const free = alone.filter((p) => !blank(p));
+  const dark = alone.filter(blank);
+  box.replaceChildren(origin(papers),
+    el('div', 'legend', el('span', 'note', T`按年份从早到晚，弧线连着引用关系。停在一篇上，只亮和它有关的`), el('span', 'key', el('i', 'out'), T`它引用的`), el('span', 'key', el('i', 'in'), T`引用它的`), ...(rows.some(blank) ? [el('span', 'key', el('i', 'ring'), T`还没有它的参考文献`)] : [])),
     chart,
-    ...(alone.length ? [el('h2', 'apart', T`和这里的其他论文没有引用关系（${alone.length} 篇）`), rest] : []));
+    ...block(T`和这里的其他论文没有引用关系（${free.length} 篇）`, free),
+    ...block(T`还没有参考文献，不知道引用了谁（${dark.length} 篇）`, dark));
   box.scrollTop = y0;
 }

@@ -142,6 +142,10 @@
         <p class="tip" id="cloud-restore-row" hidden><small>备份里还有这台电脑上没有的论文。</small> <button type="button" class="link" id="cloud-restore">从备份恢复</button></p>
       </div>
       <div class="card">
+        <div class="line"><div><b>Zotero</b><small>把 Zotero 里的文件夹和论文信息加进来，不翻译，也不改动 Zotero。</small><small class="first">第一次用，先打开 Zotero，在它的“设置 → 高级”里勾选“允许此计算机上的其他应用程序与 Zotero 通讯”。</small></div><button type="button" id="zotero">从 Zotero 导入</button></div>
+        <p class="tip" id="zotero-row" hidden><small id="zotero-msg" role="status"></small> <button type="button" class="link" id="zotero-undo" hidden>撤销</button></p>
+      </div>
+      <div class="card">
         <div class="line"><div><b>回收站</b><small id="bin-note"></small></div><button type="button" id="bin-restore" hidden>全部恢复</button><button type="button" id="bin-clear" hidden>清空</button></div>
         <ul class="bin" id="bin" hidden></ul>
       </div>

@@ -63,8 +63,9 @@ function overBudget(res) {
   return Object.assign(new Error(T`免费论文库 ${name} 今天的搜索额度用完了，${time} 恢复。这和你的模型额度无关。`), { code: 'budget' });
 }
 
-export async function getJson(url, signal, headers = {}) {
-  const limit = AbortSignal.timeout(12000);
+/** see 可以看返回的头；limit 是最多等多久 */
+export async function getJson(url, signal, headers = {}, { see = null, limit: most = 12000 } = {}) {
+  const limit = AbortSignal.timeout(most);
   let sent = (await withKey(url, headers)) || headers;
   const get = () => fetch(url, { headers: sent, signal: signal ? AbortSignal.any([signal, limit]) : limit, credentials: 'omit', referrerPolicy: 'no-referrer' });
   let res = await get();
@@ -77,6 +78,7 @@ export async function getJson(url, signal, headers = {}) {
     await new Promise((r) => setTimeout(r, 1500));
     res = await get();
   }
+  see?.(res.headers);
   if (res.status === 404) return null;
   if (!res.ok) throw overBudget(res) || new Error(`${new URL(url).host} ${res.status}`);
   return res.json();

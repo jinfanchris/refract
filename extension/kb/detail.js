@@ -1,4 +1,5 @@
 // 右边的详情：一篇论文，或者一条还没收的文献。
+import { refCount } from '../lib/library.js';
 import { related } from './relations.js';
 import { state, tree, act, button, show, openPaper, paperOf, search, extract } from './kb.js';
 import { addMissing } from './missing.js';
@@ -62,13 +63,20 @@ export function drawDetail(box) {
   }
   const loose = !tree.papers.some((x) => x.id === p.id); // 只在浏览记录里
   const open = [['pdf', T`打开 PDF`], ['html', T`打开网页版`], ['page', T`打开论文主页`]].filter(([k]) => p.formats[k]).map(([k, text], i) => button(text, () => openPaper(p, k), i ? '' : 'main'));
-  const folder = button('', () => tree.move([p]), 'place');
-  folder.append(PT.icon('shelf', 14), el('span', '', tree.folderOf(p).path));
-  folder.title = T`移到文件夹`;
+  // 一篇可以放在几个文件夹里，每个一行，点了换掉这一个
+  const places = tree.foldersOf(p, true).map((f) => {
+    const b = button('', () => tree.move([p], f.id), 'place');
+    b.append(PT.icon('shelf', 14), el('span', '', f.path));
+    b.title = T`移到文件夹`;
+    return b;
+  });
+  const more = button('', () => tree.also([p]), 'place more');
+  more.append(PT.icon('plus', 14), el('span', '', T`也放进其他文件夹`));
   const out = rel.cites.filter((c) => c.from === p.id).map((c) => [c.to]);
   const into = rel.cites.filter((c) => c.to === p.id).map((c) => [c.from]);
   const near = related(p.id, rel).map((x) => [x.id, x.why.join(T('；'))]);
   const abs = sources[p.id]?.abs;
+  const count = rel.from.has(p.id) ? refCount(sources[p.id]) : 0;
   const wait = button(T`用模型概括这一篇`, () => {
     wait.disabled = true;
     extract([p.id]);
@@ -77,7 +85,7 @@ export function drawDetail(box) {
   const by = PT.byline(p, true);
   box.replaceChildren(close, el('h2', '', PT.paperName(p)), ...(by ? [el('p', 'by', by)] : []), PT.labelRow(p, tree, act, true),
     el('div', 'open', ...open, button(T`复制 BibTeX`, () => tree.copyBibtex([p])), ...(loose ? [button(T`添加到文献库`, () => tree.keep(p))] : [])),
-    ...(loose ? [] : [folder]),
+    ...(loose ? [] : [el('div', '', ...places, ...(places.length > 1 || tree.foldersOf(p, true)[0].id ? [more] : []))]),
     head(T`笔记`), notesOf(p),
     ...(p.gist ? [head(T`一句话概括`), el('p', '', p.gist)] : []),
     ...(p.tags?.length ? [head(T`概念`), el('div', 'chips', ...p.tags.map((t) => Object.assign(button(t, () => search(t)), { title: T`搜索 ${t}` })))] : []),
@@ -90,6 +98,7 @@ export function drawDetail(box) {
     })()] : []),
     ...(out.length ? [head(T`它引用的`, out.length), rows(out)] : []),
     ...(into.length ? [head(T`引用它的`, into.length), rows(into)] : []),
-    ...(near.length ? [head(T`主题相近的`, near.length), rows(near)] : []));
+    ...(near.length ? [head(T`主题相近的`, near.length), rows(near)] : []),
+    ...(count ? [el('p', 'source', { paper: T`参考文献共 ${count} 条，从论文里读到`, crossref: T`参考文献共 ${count} 条，来自 Crossref`, openalex: T`参考文献共 ${count} 条，来自 OpenAlex` }[rel.from.get(p.id)])] : []));
   box.scrollTop = y;
 }

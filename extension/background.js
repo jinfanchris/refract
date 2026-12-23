@@ -6,6 +6,7 @@ import { getSettings, saveSettings, isConfigured, activeModel, LOCAL } from './l
 import { systemPrompt, userPrompt, SegmentParser, ASK, ASK_VERSION, withoutThinking, speaks } from './lib/prompt.js';
 import { streamOpenAI, listModels } from './lib/openai.js';
 import { bibtex } from './lib/cite.js';
+import { readZotero } from './lib/zotero.js';
 import { restartHost, streamLocal, localStatus, setupLocal, loginLocal, logoutLocal, cloudCall, NEED } from './lib/local.js';
 import { keyFor, refKeyFor, read, write } from './lib/cache.js';
 import * as library from './lib/library.js';
@@ -13,9 +14,10 @@ import * as cloud from './lib/cloud.js';
 import './lib/candy.js';
 import './lib/names.js';
 import './lib/signals.js';
-import { findVenue, describeVenue, matchVenue } from './lib/venue.js';
+import { findVenue, venueOf, describeVenue, matchVenue } from './lib/venue.js';
 import { paperMarkdown, fileName } from './lib/markdown.js';
 import { fetchInTab, reachable, saveFile, filesSize, removeFiles, removeAllFiles } from './lib/files.js';
+import { fromCrossref, fromOpenAlex, searchOpenAlex, doiOf, titlesOf, arxivDoi, bareDoi } from './lib/refsource.js';
 import { lookupPaper, pdfsOf, checkOpenAlexKey } from './lib/papers.js';
 import { authorsOf, authorInfo, pick } from './lib/authors.js';
 import { LlmError } from './lib/errors.js';
@@ -63,7 +65,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 
 // 从文件夹加载的插件，文件改了以后后台还是旧的，要重新加载才会更新。
 // 加载时记下后台代码的指纹，之后和磁盘上的比，不一样就提醒用户重新加载。
-const CODE = ['background.js', ...['authors', 'build', 'cache', 'cite', 'cloud', 'errors', 'files', 'library', 'local', 'openai', 'papers', 'prompt', 'settings', 'signals', 'venue', 'venues', 'candy', 'names', 'i18n', 'words-tw', 'words-en', 'markdown'].map((n) => `lib/${n}.js`)];
+const CODE = ['background.js', ...['authors', 'build', 'cache', 'cite', 'cloud', 'zotero', 'refsource', 'refs', 'errors', 'files', 'library', 'local', 'openai', 'papers', 'prompt', 'settings', 'signals', 'venue', 'venues', 'candy', 'names', 'i18n', 'words-tw', 'words-en', 'markdown'].map((n) => `lib/${n}.js`)];
 
 async function fingerprint() {
   const parts = await Promise.all(CODE.map((f) => fetch(chrome.runtime.getURL(f)).then((r) => r.text())));
@@ -535,7 +537,7 @@ async function askInBatches(kind, list, size, question, use) {
 async function assignPapers() {
   const folders = library.folderTree(await library.listFolders());
   if (!folders.length) throw new Error(T`还没有文件夹，先建几个再分配`);
-  const loose = (await library.listPapers()).filter((p) => p.title && !folders.some((f) => f.id === p.folder));
+  const loose = (await library.listPapers()).filter((p) => p.title && !library.homesOf(p, folders).length);
   const placed = [];
   await askInBatches('sort', loose, 25, (papers) => ASK.assign({ papers, folders: folders.map((f) => f.path) }), async (rows) => {
     placed.push(...await library.assignFolders(rows.map(({ id, text }) => ({ id, folder: folders[Number(text.match(/\d+/)?.[0]) - 1]?.id }))));
@@ -598,6 +600,12 @@ async function labelPaper(id, signals, again = false) {
   }
 }
 
+/** 发表处 → 级别和会议标签 */
+function placeLabels(venue) {
+  const rank = (kind, name, value) => (value ? [{ id: `${kind}:${value.toLowerCase()}`, name: `${name} ${value}`, color: RANK_COLORS[`${kind}:${value.toLowerCase()}`], side: 'left' }] : []);
+  return [...rank('ccf', 'CCF', venue.ccf), ...rank('core', 'CORE', venue.core), { id: venue.id, name: venue.name, color: venueColor(venue.name), side: 'left', text: `${venue.side || ''}${venue.year ? `'${String(venue.year).slice(-2)}` : ''}` }];
+}
+
 /** 发表年份比放上 arXiv 还早两年以上：是以前从论文模板的示例里认错的，不能信 */
 const misdated = (p) => Boolean(p.labels?.some((l) => l.id.startsWith('venue:') && !l.own && Number(l.text?.match(/(\d\d)$/)?.[1]) < Number(p.id.match(/^arxiv:(\d\d)\d\d\./)?.[1]) - 1));
 
@@ -623,10 +631,7 @@ async function findLabels(id, { head = '', meta = null, open = null, doi = '', a
       result.venue = true;
       result.failed = false;
       kinds.push(...PLACE);
-      const rank = (kind, name, value) => value && found.push({ id: `${kind}:${value.toLowerCase()}`, name: `${name} ${value}`, color: RANK_COLORS[`${kind}:${value.toLowerCase()}`], side: 'left' });
-      rank('ccf', 'CCF', venue.ccf);
-      rank('core', 'CORE', venue.core);
-      found.push({ id: venue.id, name: venue.name, color: venueColor(venue.name), side: 'left', text: `${venue.side || ''}'${String(venue.year).slice(-2)}` });
+      found.push(...placeLabels(venue));
     } else if (again && !misdated(p) && auto.some(isOf(PLACE))) {
       kinds.push(...PLACE);
       found.push(...auto.filter(isOf(PLACE)));
@@ -663,21 +668,83 @@ async function saveAuthors(id, onCover = []) {
 }
 
 let tidying = false;
-/** 打开知识库时在后台补：到了时间该重查发表信息的、还没有作者的。一次最多十来篇，慢慢查，不挤占论文库 */
+const tidied = new Set(); // 这次开着 Chrome 已经试过的，查不到也不再反复查
+/** 打开知识库时在后台补：到了时间该重查发表信息的、还没有作者的。一次最多十来篇，慢慢查，不挤占论文库。返回还剩几篇 */
 async function tidyUp() {
-  if (tidying) return;
+  if (tidying) return 0;
   tidying = true;
   try {
     const due = (p) => misdated(p) || (p.scan?.until && p.scan.until < Date.now());
-    const list = (await library.listPapers()).filter((p) => p.title && (due(p) || (!p.authorCount && /^(arxiv|doi):/.test(p.id)))).slice(0, 12);
-    for (const p of list) {
+    const list = (await library.listPapers()).filter((p) => p.title && !tidied.has(p.id) && (due(p) || (!p.authorCount && /^(arxiv|doi):/.test(p.id))));
+    for (const p of list.slice(0, 12)) {
+      tidied.add(p.id);
       if (due(p)) await labelPaper(p.id, {}, misdated(p)).catch(() => {});
       await saveAuthors(p.id).catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));
     }
+    return Math.max(0, list.length - 12);
   } finally {
     tidying = false;
   }
+}
+
+const asked = new Set(); // 这次开着 Chrome 已经问过 Crossref、没有参考文献的
+const stuck = new Set(); // 这次查的时候出错的论文，先跳过，免得卡住后面的
+let filling = null;
+/**
+ * 给还没有参考文献的论文补上，每次做一小步，知识库开着就接着叫。先问 Crossref，没有的再问 OpenAlex；
+ * 最后把只知道 DOI 的换成标题。返回 { left: 还要做几步, failed: 论文库连不上 }
+ */
+const fillRefs = () => (filling ??= fillStep().catch(() => ({ left: 0, failed: true })).finally(() => (filling = null)));
+
+async function fillStep() {
+  const papers = (await library.listPapers()).filter((p) => p.title);
+  const [sources, titles] = [await library.readSources(papers.map((p) => p.id)), await library.readTitles()];
+  const doiIn = (p) => p.id.match(/^doi:(.+)/)?.[1] || p.doi || '';
+  const none = papers.filter((p) => !library.refCount(sources[p.id]) && !(sources[p.id].until > Date.now()) && !stuck.has(p.id));
+  const count = new Map();
+  for (const g of Object.values(sources)) for (const d of g.dois || []) count.set(d, (count.get(d) || 0) + 1);
+  const mine = new Set(papers.flatMap((p) => [doiIn(p), p.id.startsWith('arxiv:') ? arxivDoi(p.id.slice(6)) : ''])); // 文献库里有的，不用查标题
+  const often = (list) => list.sort((a, b) => count.get(b) - count.get(a));
+  const nameless = often([...count.keys()].filter((d) => titles[d] === undefined && !mine.has(d)));
+  const authorless = often([...count.keys()].filter((d) => count.get(d) > 1 && /^\d*\|\|/.test(titles[d] || '') && !mine.has(d)));
+  const first = none.filter((p) => doiIn(p) && !asked.has(doiIn(p)));
+  const hot = nameless.filter((d) => count.get(d) > 1).slice(0, 50); // 两篇以上都引用的先查，“值得补充”早点能看
+  const left = Math.ceil(first.length / 20) + Math.ceil((none.length - first.length) / 5) + Math.ceil(nameless.length / 100) + Math.ceil(authorless.length / 50);
+
+  if (first.length) {
+    const batch = first.slice(0, 20);
+    const got = await fromCrossref(batch.map(doiIn));
+    batch.forEach((p) => asked.add(doiIn(p)));
+    await library.saveRefs(batch.filter((p) => got[doiIn(p)]).map((p) => ({ id: p.id, from: 'crossref', list: got[doiIn(p)] })));
+  } else if (hot.length) {
+    await library.saveTitles(await titlesOf(hot, true));
+  } else if (none.length) {
+    const found = [];
+    const one = async (p) => {
+      const arxiv = p.id.match(/^arxiv:(.+)/)?.[1];
+      const doi = doiIn(p);
+      let list = arxiv ? await fromOpenAlex(arxivDoi(arxiv)) : [];
+      if (!list.length && doi) list = await fromOpenAlex(doi);
+      if (list.length) return { id: p.id, from: 'openalex', list };
+      const other = doi ? '' : bareDoi(await doiOf(p.title));
+      if (other && !asked.has(other)) return { id: p.id, doi: other }; // 找到了 DOI，下一步去问 Crossref
+      list = doi || arxiv ? [] : await searchOpenAlex(p.title).catch((e) => (e.code === 'budget' ? null : Promise.reject(e)));
+      return list?.length ? { id: p.id, from: 'openalex', list } : { id: p.id, until: Date.now() + (list ? 720 : 24) * HOUR }; // 没有的一个月后再查，额度不够的明天再查
+    };
+    const batch = none.slice(0, 5);
+    for (const p of batch) await one(p).then((r) => found.push(r), () => stuck.add(p.id));
+    if (!found.length) throw new Error('offline');
+    await library.saveRefs(found);
+  } else if (nameless.length) {
+    await library.saveTitles(await titlesOf(nameless.slice(0, 100)));
+  } else if (authorless.length) {
+    const batch = authorless.slice(0, 50);
+    const got = await titlesOf(batch, true);
+    const old = (d) => titles[d].split('|');
+    await library.saveTitles(Object.fromEntries(batch.map((d) => [d, { title: got[d]?.title || old(d).slice(2).join('|'), year: got[d]?.year || old(d)[0], author: got[d]?.author || '-' }])));
+  }
+  return { left: Math.max(0, left - 1) || (none.length || nameless.length || authorless.length ? 1 : 0) };
 }
 
 /** 几篇论文的 BibTeX */
@@ -688,7 +755,7 @@ async function bibtexOf({ ids }) {
     const p = await library.findPaper(id);
     if (!p) continue;
     const at = p.labels?.find((l) => l.id.startsWith('venue:')) || p.scan?.auto?.find((l) => l.id.startsWith('venue:'));
-    const yy = at?.text?.match(/(\d\d)$/)?.[1] || id.match(/^arxiv:(\d\d)\d\d\./)?.[1];
+    const yy = at?.text?.match(/(\d\d)$/)?.[1] || (p.year ? String(p.year).slice(-2) : id.match(/^arxiv:(\d\d)\d\d\./)?.[1]);
     // 研讨会这类写着“ W”的，发表处不能写成主会
     out.push(await bibtex(p, { venue: at && !/[A-Z]/i.test(at.text || '') ? own.find((l) => l.id === at.id)?.name || '' : '', year: yy ? (yy > 60 ? 1900 : 2000) + Number(yy) : '' }));
   }
@@ -696,10 +763,11 @@ async function bibtexOf({ ids }) {
 }
 
 /** 知识库“该读什么”里的一篇，只知道标题：先查到它是哪篇，再放进文献库 */
-async function addByTitle({ title, folder }, sender) {
-  const got = await paperInfo(cleanRef({ title, raw: title })).catch(() => null);
+async function addByTitle({ title, doi = '', folder }, sender) {
+  const arxiv = doi.match(/^10\.48550\/arxiv\.(.+)/i)?.[1] || '';
+  const got = await paperInfo(cleanRef({ title, raw: title, doi: arxiv ? '' : doi, arxiv })).catch(() => null);
   const info = got?.info || got || {};
-  return addRef({ paper: { title: info.title || title, doi: info.doi || '', arxiv: info.arxiv || '', pdf: info.pdf || '', url: info.url || '' }, folder, abstract: info.abstract }, sender);
+  return addRef({ paper: { title: info.title || title, doi: info.doi || (arxiv ? '' : doi), arxiv: info.arxiv || arxiv, pdf: info.pdf || '', url: info.url || '' }, folder, abstract: info.abstract }, sender);
 }
 
 /** 从存下的译文里找代码和数据集。译文不如原文可靠，网址找得到的才算数 */
@@ -747,11 +815,11 @@ async function refState({ paper, venue = '', year = '' }) {
   const cited = citedPaper(paper);
   const folders = library.folderTree(await library.listFolders());
   const p = await library.savedPaper(cited);
-  const folder = p && folders.find((f) => f.id === p.folder);
+  const at = p ? library.homesOf(p, folders) : [];
   return {
     can: Boolean(cited.title),
     opens: cited.url ? 'pdf' : cited.home ? 'page' : 'search',
-    saved: p && { id: p.id, title: p.title, folder: folder?.id || '', path: folder?.path || '', done: Math.max(...Object.values(p.formats).map((f) => f.done || 0)) },
+    saved: p && { id: p.id, title: p.title, folder: at[0] || '', path: at.map((id) => folders.find((f) => f.id === id).path).join(T('、')), done: Math.max(...Object.values(p.formats).map((f) => f.done || 0)) },
     folders: folders.map(({ id, name, parent }) => ({ id, name, parent })),
     lastFolder: (await getSettings()).lastFolder,
     labels: await venueLabels(String(venue), String(year)),
@@ -975,8 +1043,9 @@ const api = {
     return ids.length;
   },
   foldFolder: ({ id, folded }) => (id ? library.foldFolder(id, folded) : saveSettings({ looseFolded: folded })),
-  setFolder: ({ ids, folder }) => library.setFolder(ids, folder),
-  movePaper: ({ id, folder, before }) => library.movePaper(id, folder, before),
+  setFolder: ({ ids, folder, from, add }) => library.setFolder(ids, folder, { from, add }),
+  putBack: ({ places }) => library.putBack(places),
+  movePaper: ({ id, folder, before, from }) => library.movePaper(id, folder, before, from),
   moveFolder: ({ id, parent, before }) => library.moveFolder(id, parent, before),
   setTags: ({ id, tags }) => library.setTags(id, tags),
   setNotes: ({ id, notes }) => library.setNotes(id, String(notes)),
@@ -984,6 +1053,7 @@ const api = {
   bibtex: bibtexOf,
   addByTitle,
   tidyUp: () => tidyUp(),
+  fillRefs: () => fillRefs(),
   async setKbWidth({ width }) {
     await saveSettings({ kbWidth: Math.max(180, Math.min(420, Math.round(width))) });
   },
@@ -1085,9 +1155,31 @@ const api = {
   cloudDisconnect: () => cloud.disconnect(),
   async exportPaper({ id }) {
     const p = (await library.readLibrary())[id];
-    const folder = library.folderTree(await library.listFolders()).find((f) => f.id === p.folder);
-    return { name: fileName(p), text: await paperMarkdown(p, { labels: await describedLabels(), path: folder?.path || '' }) };
+    const tree = library.folderTree(await library.listFolders());
+    return { name: fileName(p), text: await paperMarkdown(p, { labels: await describedLabels(), path: library.homesOf(p, tree).map((x) => tree.find((f) => f.id === x).path).join('; ') }) };
   },
+  /** 看看 Zotero 里有什么，先不加 */
+  async zoteroLook() {
+    const got = await readZotero(library.titleKey);
+    return { folders: got.folders.length, papers: got.papers.length, twins: got.twins, skipped: got.skipped, saved: await library.countSaved(got.papers) };
+  },
+  /** 把 Zotero 里的文件夹和论文信息加进文献库，现有的都不动。会议和级别按 Zotero 里写的名字先贴上，不联网 */
+  async zoteroAdd() {
+    const { folders, papers } = await readZotero(library.titleKey);
+    const now = Date.now();
+    const list = papers.map((p) => {
+      const at = venueOf({ url: p.url, names: p.venues, year: p.year }) || (p.arxiv && p.venues.every((n) => /arxiv/i.test(n)) ? { id: 'venue:arxiv', name: 'arXiv', year: 2000 + Number(p.arxiv.match(/^\d\d/)?.[0] ?? NaN) || p.year } : null);
+      const open = p.arxiv ? { pdf: `https://arxiv.org/pdf/${p.arxiv}` } : /^https?:[^?#]+\.pdf$/i.test(p.url) ? { pdf: p.url } : { page: p.doi ? `https://doi.org/${p.doi}` : p.url || `https://scholar.google.com/scholar?q=${encodeURIComponent(p.title.slice(0, 200))}` };
+      return {
+        ...p, formats: Object.fromEntries(Object.entries(open).map(([k, url]) => [k, { url, done: 0, total: 0, at: 0 }])),
+        labels: at ? placeLabels(at) : [], until: at && at.id !== 'venue:arxiv' ? 0 : now, // 没认出来的、只知道在 arXiv 上的，打开知识库时在后台慢慢查
+      };
+    });
+    const done = await library.addMany(folders, list);
+    syncNow().catch(() => {});
+    return done;
+  },
+  zoteroUndo: ({ done }) => library.undoMany(done),
   /** 导入，整个换掉文献库。译文等内容设置页已经写好，这里只收索引 */
   async importAll({ papers, layout }) {
     const { binned, ...count } = await cloud.replaceAll(papers, layout);
@@ -1118,7 +1210,7 @@ const api = {
 };
 
 const FOR_PAGES = new Set(['config', 'models', 'setModel', 'openOptions', 'setRange', 'setLibrary', 'paper', 'authors', 'author', 'library', 'removePapers', 'restorePapers', 'openPaper', 'refState', 'addRef', 'restart',
-  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'relabel', 'setNotes', 'getNotes', 'bibtex', 'keepPaper', 'forgetRecent', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'movePaper', 'moveFolder']);
+  'openKb', 'assignPapers', 'saveLabels', 'setPaperLabel', 'labelOld', 'relabel', 'setNotes', 'getNotes', 'bibtex', 'keepPaper', 'forgetRecent', 'takeSpot', 'exportPaper', 'setLibraryWidth', 'addFolder', 'renameFolder', 'removeFolder', 'foldFolder', 'setFolder', 'putBack', 'movePaper', 'moveFolder']);
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const fn = Object.hasOwn(api, msg?.api) && api[msg.api];

@@ -18,20 +18,21 @@ const COLUMNS = () => [
   ['authors', T`作者`, PT.byline, (p) => PT.byline(p).toLowerCase()],
   ['year', T`年份`, PT.yearOf, PT.yearOf, true],
   ['labels', T`标签`],
-  ['folder', T`文件夹`, (p) => tree.folderOf(p).name, (p) => tree.folderOf(p).path],
+  ['folder', T`文件夹`, (p) => tree.foldersOf(p).map((f) => f.name).join(T('、')), (p) => tree.foldersOf(p)[0].path],
   ['done', T`已译`, (p) => (doneOf(p) ? `${doneOf(p)}%` : '—'), doneOf, true],
   ['left', T`状态`, left, (p) => (p.kept ? Infinity : p.until)],
-  ['at', T`最近打开`, (p) => PT.formatDay(p.at), (p) => p.at, true],
+  ['at', T`最近打开`, (p) => (p.at ? PT.formatDay(p.at) : '—'), (p) => p.at || '', true],
 ];
 
 export function drawPapers(box, papers, moved) {
   const all = tree.inPlace;
   if (!papers.length) {
     const text = all.length ? T`没有匹配的论文` : tree.place === 'recent' ? T`最近 24 小时没有看过论文。` : !tree.papers.length ? T`还没有论文。打开一篇论文点 Refract 图标，再点“添加到文献库”，它就会出现在这里。` : T`这个文件夹里还没有论文。把别处的论文拖到左边的文件夹名上，就会放进去。`;
-    return box.replaceChildren(el('div', 'empty', text));
+    const zotero = !tree.papers.length && tree.place !== 'recent' && button(T`已经在用 Zotero？从 Zotero 导入`, () => PT.api('openOptions', { section: 'data' }), 'link');
+    return box.replaceChildren(el('div', 'empty', text, zotero ? el('p', '', zotero) : ''));
   }
   // 都在同一个文件夹里就不列文件夹
-  const mixed = tree.place !== 'recent' && new Set(papers.map((p) => tree.folderOf(p).id)).size > 1;
+  const mixed = tree.place !== 'recent' && new Set(papers.map((p) => tree.foldersOf(p).map((f) => f.id).join())).size > 1;
   const columns = COLUMNS().filter(([k]) => (k === 'folder' ? mixed : k === 'left' ? tree.place === 'recent' : k !== 'at' || tree.place !== 'recent'));
   const [key, dir] = state.order;
   const value = (columns.find((c) => c[0] === key) || columns.find((c) => c[0] === 'title'))[3];
@@ -79,7 +80,7 @@ export function drawPapers(box, papers, moved) {
       ...columns.map(([k, , text]) => {
         const cell = el('div', `c-${k}`, k === 'labels' ? PT.labelRow(p, tree, act, true) : String(text(p) ?? ''));
         if (k === 'left' && !p.kept) cell.append('　', button(T`添加`, () => tree.keep(p), 'link'));
-        if (['title', 'authors', 'folder'].includes(k)) cell.title = k === 'authors' ? PT.byline(p, true) : k === 'folder' ? tree.folderOf(p).path : PT.paperName(p);
+        if (['title', 'authors', 'folder'].includes(k)) cell.title = k === 'authors' ? PT.byline(p, true) : k === 'folder' ? tree.foldersOf(p).map((f) => f.path).join('\n') : PT.paperName(p);
         cell.setAttribute('role', 'cell');
         return cell;
       }), el('div', 'c-more', more));

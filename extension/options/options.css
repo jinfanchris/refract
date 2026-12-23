@@ -12,6 +12,7 @@ nav a[aria-current=page] { color: var(--fg); background: var(--code); font-weigh
 .card { margin-bottom: 14px; padding: 16px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .card b { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .card small { display: block; margin-top: 2px; line-height: 1.6; }
+.card .first { margin-top: 6px; color: var(--fg); }
 .card .inline { margin-top: 12px; }
 .line { display: flex; align-items: center; gap: 16px; }
 .line > div { flex: 1; min-width: 0; }

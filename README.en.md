@@ -201,6 +201,7 @@ Don't remove the extension first: removing it deletes the local library.
 | Change models | Click the model name in the toolbar |
 | Find a paper you've read | Search the library by title, label or concept. `SIGIR 2023` and `SIGIR'23` both work |
 | Cite a paper | Choose Copy BibTeX in the paper's ⋯ menu. In the knowledge base you can select several at once |
+| Bring in your Zotero library | Settings → Library and backup → Import from Zotero. Folders and paper details come along |
 | Open the knowledge base | Click the icon on an abstract page or any page that isn't a paper |
 
 A [detailed guide](docs/guide.md) is available in Chinese.

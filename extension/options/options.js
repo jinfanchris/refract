@@ -439,6 +439,41 @@ $('import-file').onchange = async () => {
   }
   showUsage();
 };
+// ---------- 从 Zotero 导入 ----------
+
+const zoteroSay = (text, kind = '') => {
+  $('zotero-row').hidden = !text;
+  say($('zotero-msg'), text, kind);
+};
+$('zotero').onclick = working($('zotero'), T`正在读取 Zotero`, async () => {
+  $('zotero-undo').hidden = true;
+  zoteroSay('');
+  try {
+    const z = await api('zoteroLook');
+    if (!z.papers) return zoteroSay(T`Zotero 里没有找到论文`);
+    const sure = await PT.confirm({
+      title: z.papers > z.saved ? T`从 Zotero 加进来 ${z.papers - z.saved} 篇论文？` : T`按 Zotero 补一遍文件夹？`, ok: z.papers > z.saved ? T`加进来` : T`补上`, calm: true,
+      text: `${T`文件夹有 ${z.folders} 个，层级照旧。`}${z.saved ? T`另有 ${z.saved} 篇文献库里已经有了，只补上文件夹。` : ''}${T`PDF、标签和笔记不带过来。`}`,
+    });
+    if (!sure) return zoteroSay(T`没有导入，什么都没变`);
+    const done = await api('zoteroAdd');
+    zoteroSay([
+      done.added.length || done.folders.length ? T`加进来 ${done.added.length} 篇论文，新建 ${done.folders.length} 个文件夹。` : T`没有新的论文。`, done.met ? T`${done.met} 篇原来就有，只补了文件夹。` : '',
+      z.twins ? T`Zotero 里有 ${z.twins} 条是重复的，已经合并。` : '', z.skipped ? T`${z.skipped} 条不是论文，或者只有 PDF 没有论文信息，没有加。` : '',
+    ].join(''), 'good');
+    $('zotero-undo').hidden = !done.added.length && !done.folders.length;
+    $('zotero-undo').onclick = async () => {
+      $('zotero-undo').hidden = true;
+      await api('zoteroUndo', { done });
+      zoteroSay(T`已撤销，加进来的 ${done.added.length} 篇在回收站里`);
+      showUsage();
+    };
+  } catch (e) {
+    zoteroSay(e.message, 'bad');
+  }
+  showUsage();
+});
+
 confirmTwice($('clear'), T`再点一次，删掉这台电脑上的论文、译文、笔记和回收站，不能撤销`, async () => {
   await api('removeAll');
   say($('file-msg'), T`已清空`);
